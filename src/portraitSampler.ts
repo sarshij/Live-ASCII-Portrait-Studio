@@ -304,13 +304,10 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
       const faceDist = Math.hypot((ix - 230) / 108, (iy - 205) / 134);
       const faceEdge = Math.max(0, Math.min(1, (1.06 - faceDist) / 0.24));
       const faceMask = faceEdge * faceEdge * (3 - 2 * faceEdge);
-      const skinHue =
-        Math.max(0, Math.min(1, (r0 - g0 - 5) / 20)) *
-        Math.max(0, Math.min(1, (g0 - b0 - 4) / 18));
-      const skinLift = 16 * faceMask * skinHue;
-      r = clampByte(r + skinLift);
-      g = clampByte(g + skinLift);
-      b = clampByte(b + skinLift);
+      const faceLift = 24 * faceMask;
+      r = clampByte(r + faceLift);
+      g = clampByte(g + faceLift);
+      b = clampByte(b + faceLift);
 
       const fLum = 0.299 * r + 0.587 * g + 0.114 * b;
 
