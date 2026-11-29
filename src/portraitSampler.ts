@@ -1,16 +1,13 @@
 import { EYE_SOCKETS, SOURCE_SIZE, sampleEyePixel } from './eyeGeometry';
 
 /**
- * Curated expressive ASCII + special-character ramp with NO empty spaces inside
- * the foreground silhouette, so dark features (hair, eyebrows, lashes, pupils,
- * nostrils, lip contour) stay richly visible on a midnight-velvet background.
+ * Curated Latin-1 + ASCII special-character sets with guaranteed uniform
+ * monospace cell metrics across Windows, macOS, iOS, and Android.
  */
-const TONAL_RAMP = "·.,:;~=+*oae%&$#@";
-const DARK_STRUCT_RAMP = "·:;~^*+&#@";
+const SKIN_RAMP = '·,:;~=+*';
+const HIGHLIGHT_RAMP = '+*×°%#';
+const DARK_FEATURE_RAMP = ':;~=+*#%@';
 
-/**
- * Courier New / JetBrains Mono character width-to-em-height ratio (~0.60).
- */
 export const CHAR_ASPECT = 0.60;
 
 export interface PortraitCell {
@@ -42,8 +39,8 @@ function clampByte(v: number): number {
 }
 
 /**
- * Flood-fills neutral studio white background starting from outer edges
- * so facial highlights and shirt collar are preserved cleanly.
+ * Flood-fills neutral studio white background starting from image borders
+ * and computes a feathered foreground alpha mask.
  */
 function buildForegroundMask(data: Uint8ClampedArray, size: number): Float32Array {
   const total = size * size;
@@ -106,7 +103,7 @@ function buildForegroundMask(data: Uint8ClampedArray, size: number): Float32Arra
         }
       }
 
-      let a = 1 - (bgN / tot) * 1.18;
+      let a = 1 - (bgN / tot) * 1.2;
       if (y > size - 26) {
         a *= (size - y) / 26;
       }
@@ -118,24 +115,81 @@ function buildForegroundMask(data: Uint8ClampedArray, size: number): Float32Arra
 }
 
 /**
- * Picks a directional contour glyph when a cell lies on a crisp facial edge
- * (brows, eyelids, nose bridge, lip line, jaw, hair strands, collar lapels).
+ * Separable box blur over foreground pixels only so studio-white backdrop
+ * never bleeds into outer hair/ears.
  */
-function pickEdgeGlyph(gx: number, gy: number, lum: number): string {
-  // Gradient points perpendicular to the edge; tangent angle is atan2(gx, -gy)
-  const deg = (Math.atan2(gx, -gy) * 180) / Math.PI;
-  const norm = ((deg % 180) + 180) % 180;
+function buildForegroundBlur(
+  data: Uint8ClampedArray,
+  fgAlpha: Float32Array,
+  size: number,
+  radius: number
+): Float32Array {
+  const total = size * size;
+  const horiz = new Float32Array(total * 3);
+  const out = new Float32Array(total * 3);
 
-  if (norm < 22 || norm >= 158) {
-    return lum < 85 ? '─' : '~';
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let sw = 0;
+      for (let dx = -radius; dx <= radius; dx++) {
+        const nx = Math.max(0, Math.min(size - 1, x + dx));
+        const idx = y * size + nx;
+        const w = fgAlpha[idx];
+        if (w <= 0.05) continue;
+        const p = idx * 4;
+        sr += data[p] * w;
+        sg += data[p + 1] * w;
+        sb += data[p + 2] * w;
+        sw += w;
+      }
+      const o = (y * size + x) * 3;
+      if (sw > 0.01) {
+        horiz[o] = sr / sw;
+        horiz[o + 1] = sg / sw;
+        horiz[o + 2] = sb / sw;
+      } else {
+        const p = (y * size + x) * 4;
+        horiz[o] = data[p];
+        horiz[o + 1] = data[p + 1];
+        horiz[o + 2] = data[p + 2];
+      }
+    }
   }
-  if (norm < 67) {
-    return '/';
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let sw = 0;
+      for (let dy = -radius; dy <= radius; dy++) {
+        const ny = Math.max(0, Math.min(size - 1, y + dy));
+        const idx = ny * size + x;
+        const w = fgAlpha[idx];
+        if (w <= 0.05) continue;
+        const o = idx * 3;
+        sr += horiz[o] * w;
+        sg += horiz[o + 1] * w;
+        sb += horiz[o + 2] * w;
+        sw += w;
+      }
+      const o = (y * size + x) * 3;
+      if (sw > 0.01) {
+        out[o] = sr / sw;
+        out[o + 1] = sg / sw;
+        out[o + 2] = sb / sw;
+      } else {
+        out[o] = horiz[o];
+        out[o + 1] = horiz[o + 1];
+        out[o + 2] = horiz[o + 2];
+      }
+    }
   }
-  if (norm < 112) {
-    return lum < 95 ? '│' : '|';
-  }
-  return '\\';
+
+  return out;
 }
 
 export function samplePortrait(img: HTMLImageElement, cols: number): SampledPortrait {
@@ -151,44 +205,13 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
   const { data } = ctx.getImageData(0, 0, SOURCE_SIZE, SOURCE_SIZE);
   const fgAlpha = buildForegroundMask(data, SOURCE_SIZE);
 
-  // Pre-compute unsharp-masked RGB buffer so subtle facial contours pop crisply
-  const sharp = new Float32Array(SOURCE_SIZE * SOURCE_SIZE * 3);
-  for (let y = 0; y < SOURCE_SIZE; y++) {
-    for (let x = 0; x < SOURCE_SIZE; x++) {
-      let bR = 0;
-      let bG = 0;
-      let bB = 0;
-      let n = 0;
-      for (let dy = -1; dy <= 1; dy++) {
-        const ny = Math.max(0, Math.min(SOURCE_SIZE - 1, y + dy));
-        for (let dx = -1; dx <= 1; dx++) {
-          const nx = Math.max(0, Math.min(SOURCE_SIZE - 1, x + dx));
-          const p = (ny * SOURCE_SIZE + nx) * 4;
-          bR += data[p];
-          bG += data[p + 1];
-          bB += data[p + 2];
-          n++;
-        }
-      }
-      const p0 = (y * SOURCE_SIZE + x) * 4;
-      const o = (y * SOURCE_SIZE + x) * 3;
-      const amount = 0.68;
-      sharp[o] = Math.max(0, Math.min(255, data[p0] + (data[p0] - bR / n) * amount));
-      sharp[o + 1] = Math.max(0, Math.min(255, data[p0 + 1] + (data[p0 + 1] - bG / n) * amount));
-      sharp[o + 2] = Math.max(0, Math.min(255, data[p0 + 2] + (data[p0 + 2] - bB / n) * amount));
-    }
-  }
+  // Radius-5 smooth skin buffer & radius-1 micro-detail buffer (foreground-masked)
+  const skinBlur = buildForegroundBlur(data, fgAlpha, SOURCE_SIZE, 5);
+  const microBlur = buildForegroundBlur(data, fgAlpha, SOURCE_SIZE, 1);
 
   const rows = Math.round(cols * CHAR_ASPECT);
   const cellW = SOURCE_SIZE / cols;
   const cellH = SOURCE_SIZE / rows;
-
-  const getLum = (x: number, y: number): number => {
-    const cx = Math.max(0, Math.min(SOURCE_SIZE - 1, Math.round(x)));
-    const cy = Math.max(0, Math.min(SOURCE_SIZE - 1, Math.round(y)));
-    const o = (cy * SOURCE_SIZE + cx) * 3;
-    return 0.299 * sharp[o] + 0.587 * sharp[o + 1] + 0.114 * sharp[o + 2];
-  };
 
   const cells: PortraitCell[] = [];
 
@@ -202,6 +225,12 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
       let sumR = 0;
       let sumG = 0;
       let sumB = 0;
+      let sumSR = 0;
+      let sumSG = 0;
+      let sumSB = 0;
+      let sumMR = 0;
+      let sumMG = 0;
+      let sumMB = 0;
       let sumA = 0;
       let count = 0;
 
@@ -209,88 +238,131 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
         for (let px = xS; px < xE; px++) {
           const idx = py * SOURCE_SIZE + px;
           const a = fgAlpha[idx];
+          const p = idx * 4;
           const o = idx * 3;
           sumA += a;
-          sumR += sharp[o] * a;
-          sumG += sharp[o + 1] * a;
-          sumB += sharp[o + 2] * a;
+          sumR += data[p] * a;
+          sumG += data[p + 1] * a;
+          sumB += data[p + 2] * a;
+          sumSR += skinBlur[o] * a;
+          sumSG += skinBlur[o + 1] * a;
+          sumSB += skinBlur[o + 2] * a;
+          sumMR += microBlur[o] * a;
+          sumMG += microBlur[o + 1] * a;
+          sumMB += microBlur[o + 2] * a;
           count++;
         }
       }
 
-      if (!count || sumA / count < 0.09) continue;
-
+      if (!count) continue;
       const avgA = sumA / count;
-      const inv = 1 / Math.max(avgA, 0.09);
-      let r = (sumR / count) * inv;
-      let g = (sumG / count) * inv;
-      let b = (sumB / count) * inv;
+      if (avgA < 0.12) continue;
+
+      const inv = 1 / Math.max(avgA, 0.12);
+      const r0 = (sumR / count) * inv;
+      const g0 = (sumG / count) * inv;
+      const b0 = (sumB / count) * inv;
+      const sr = (sumSR / count) * inv;
+      const sg = (sumSG / count) * inv;
+      const sb = (sumSB / count) * inv;
+      const mr = (sumMR / count) * inv;
+      const mg = (sumMG / count) * inv;
+      const mb = (sumMB / count) * inv;
+
+      const slum = 0.299 * sr + 0.587 * sg + 0.114 * sb;
+      const mlum = 0.299 * mr + 0.587 * mg + 0.114 * mb;
+
+      // Edge-preserving skin smoothing: evens out cheek/forehead lighting & JPEG blocks
+      // while keeping eyebrows, eyes, nostrils, lips, and hair crisp
+      const edgeDiff = (Math.abs(r0 - sr) + Math.abs(g0 - sg) + Math.abs(b0 - sb)) / 3;
+      const smoothW = Math.max(0, Math.min(0.84, 1 - edgeDiff / 18));
+      let r = r0 * (1 - smoothW) + sr * smoothW;
+      let g = g0 * (1 - smoothW) + sg * smoothW;
+      let b = b0 * (1 - smoothW) + sb * smoothW;
 
       const ix = (col + 0.5) * cellW;
       const iy = (row + 0.5) * cellH;
-      const ci = Math.round(ix);
-      const cy = Math.round(iy);
 
-      const gx =
-        getLum(ci + 1, cy - 1) +
-        2 * getLum(ci + 1, cy) +
-        getLum(ci + 1, cy + 1) -
-        (getLum(ci - 1, cy - 1) +
-          2 * getLum(ci - 1, cy) +
-          getLum(ci - 1, cy + 1));
-
-      const gy =
-        getLum(ci - 1, cy + 1) +
-        2 * getLum(ci, cy + 1) +
-        getLum(ci + 1, cy + 1) -
-        (getLum(ci - 1, cy - 1) +
-          2 * getLum(ci, cy - 1) +
-          getLum(ci + 1, cy - 1));
-
-      const gradMag = Math.hypot(gx, gy);
-      const edge = Math.min(1, gradMag / 170);
-
-      // Gentle gamma lift so shadows/hair/brows/blazer stay visible without washing skin
-      const rawLum = 0.299 * r + 0.587 * g + 0.114 * b;
-      const gamma = 0.82;
-      r = Math.pow(r / 255, gamma) * 255;
-      g = Math.pow(g / 255, gamma) * 255;
-      b = Math.pow(b / 255, gamma) * 255;
-
-      // Subtle warm saturation polish
-      const liftedLum = 0.299 * r + 0.587 * g + 0.114 * b;
-      const satBoost = 1.12;
-      r = clampByte(liftedLum + (r - liftedLum) * satBoost);
-      g = clampByte(liftedLum + (g - liftedLum) * satBoost);
-      b = clampByte(liftedLum + (b - liftedLum) * satBoost);
-
-      // Floor lift only for deep hair/blazer blacks so silhouette reads clearly on #07030d
-      if (liftedLum < 52) {
-        const floorBoost = (52 - liftedLum) * 0.62;
-        r = clampByte(r + floorBoost * 1.02);
-        g = clampByte(g + floorBoost * 0.88);
-        b = clampByte(b + floorBoost * 1.12);
+      // Detail signal inside solid foreground (avoid halo artifacts along outer hair)
+      const detail = avgA > 0.72 ? mlum - slum : 0;
+      if (detail < -4) {
+        r = Math.max(0, r + detail * 0.72);
+        g = Math.max(0, g + detail * 0.72);
+        b = Math.max(0, b + detail * 0.72);
+      } else if (detail > 5) {
+        r = Math.min(255, r + detail * 0.36);
+        g = Math.min(255, g + detail * 0.32);
+        b = Math.min(255, b + detail * 0.30);
       }
 
-      // Expressive glyph choice: directional contour glyphs on edges, tonal ink elsewhere
+      // Soften overly warm orange flash & harmonize left/right cheek skin tone
+      const cLum = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (r > 125 && r - b > 22) {
+        g = Math.min(255, g * 1.09 + 10);
+        b = Math.min(255, b * 1.2 + 16);
+        const balLum = 182 + (cLum - 182) * 0.55;
+        const sc = balLum / Math.max(1, cLum);
+        r = Math.min(255, r * sc);
+        g = Math.min(255, g * sc);
+        b = Math.min(255, b * sc);
+      }
+
+      // Delicate rose lip tint (upper/lower lips & Cupid's bow)
+      if (ix >= 203 && ix <= 257 && iy >= 280 && iy <= 312) {
+        const lw =
+          Math.max(0, 1 - Math.abs(ix - 230) / 27) *
+          Math.max(0, 1 - Math.abs(iy - 296) / 16);
+        r = Math.min(255, r + 22 * lw);
+        g = Math.max(0, g - 14 * lw);
+        b = Math.min(255, b + 8 * lw);
+      }
+
+      // Subtle natural cheek warmth
+      for (const bx of [176, 284]) {
+        const dCheek = Math.hypot((ix - bx) / 26, (iy - 234) / 18);
+        if (dCheek < 1) {
+          const bw = (1 - dCheek) * 0.58;
+          r = Math.min(255, r + 14 * bw);
+          g = Math.max(0, g - 4 * bw);
+          b = Math.min(255, b + 6 * bw);
+        }
+      }
+
+      // Gentle gamma lift so dark hair & blazer stay richly visible on velvet night
+      r = clampByte(Math.pow(r / 255, 0.85) * 255);
+      g = clampByte(Math.pow(g / 255, 0.85) * 255);
+      b = clampByte(Math.pow(b / 255, 0.85) * 255);
+
+      const fLum = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (fLum < 42 && avgA > 0.5) {
+        r = clampByte(r + 18);
+        g = clampByte(g + 13);
+        b = clampByte(b + 20);
+      }
+
+      // Fade outer hair edge smoothly instead of glowing white/gray
+      if (avgA < 0.72) {
+        const fade = avgA / 0.72;
+        r = clampByte(r * fade);
+        g = clampByte(g * fade);
+        b = clampByte(b * fade);
+      }
+
+      // Deterministic micro-dither eliminates visible stepped contour rings on smooth skin
+      const dither = (((row * 7 + col * 13) % 11) - 5) / 11 * 0.12;
       let char: string;
-      if (edge > 0.36 && avgA > 0.45) {
-        char = pickEdgeGlyph(gx, gy, rawLum);
-      } else if (rawLum < 68) {
-        // Dark features (hair, brows, lashes, dark blazer): rich textured symbols
-        const darkT = 1 - Math.min(1, rawLum / 68);
-        const idx = Math.min(
-          DARK_STRUCT_RAMP.length - 1,
-          Math.max(1, Math.floor((0.35 + darkT * 0.65) * (DARK_STRUCT_RAMP.length - 1)))
-        );
-        char = DARK_STRUCT_RAMP[idx];
+      if (detail < -11) {
+        const t = Math.min(1, Math.max(0.25, 0.48 + Math.abs(detail) / 70 + dither * 0.5));
+        const idx = Math.min(DARK_FEATURE_RAMP.length - 1, Math.max(0, Math.floor(t * (DARK_FEATURE_RAMP.length - 1))));
+        char = DARK_FEATURE_RAMP[idx];
+      } else if (detail > 10 && fLum > 165) {
+        const t = Math.min(1, Math.max(0.1, (detail - 8) / 30 + dither * 0.4));
+        const idx = Math.min(HIGHLIGHT_RAMP.length - 1, Math.max(0, Math.floor(t * (HIGHLIGHT_RAMP.length - 1))));
+        char = HIGHLIGHT_RAMP[idx];
       } else {
-        const normLum = Math.min(1, Math.max(0.18, liftedLum / 255));
-        const idx = Math.min(
-          TONAL_RAMP.length - 1,
-          Math.max(2, Math.floor(normLum * (TONAL_RAMP.length - 1)))
-        );
-        char = TONAL_RAMP[idx];
+        const t = Math.min(1, Math.max(0.08, fLum / 230 + dither));
+        const idx = Math.min(SKIN_RAMP.length - 1, Math.max(0, Math.floor(t * (SKIN_RAMP.length - 1))));
+        char = SKIN_RAMP[idx];
       }
 
       let eyeIndex = -1;
@@ -317,7 +389,7 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
         g,
         b,
         char,
-        edge,
+        edge: Math.min(1, Math.abs(detail) / 35),
         eyeIndex,
       });
     }
@@ -397,7 +469,6 @@ export function evaluateEyeCell(
     return { char: '✦', r: 255, g: 250, b: 248, alpha: cell.alpha, isSparkle: true };
   }
 
-  // Deep espresso iris/pupil uses bold ● or @; bright sclera uses light crisp * / +
   if (avI > 0.45) {
     return {
       char: avI > 0.72 ? '●' : '@',

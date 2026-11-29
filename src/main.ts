@@ -23,9 +23,9 @@ let signatureShown = false;
 
 function getAdaptiveCols(): number {
   const w = window.innerWidth;
-  if (w < 480) return 82;
-  if (w < 840) return 98;
-  return 118;
+  if (w < 480) return 90;
+  if (w < 840) return 112;
+  return 136;
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {

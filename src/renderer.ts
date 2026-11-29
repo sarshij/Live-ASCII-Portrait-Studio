@@ -100,9 +100,11 @@ export class Renderer {
   private trail: TrailSpark[] = [];
   private sceneInitDone = false;
 
-  // Natural involuntary blink state
-  private nextBlinkTime = 4200;
+  // Natural involuntary blink state (gentle blink every ~8–12 seconds)
+  private nextBlinkTime = performance.now() + 8200;
   private blinkProgress = -1;
+  private moonSprite: HTMLCanvasElement | null = null;
+  private moonSpriteRadius = 0;
 
   constructor(canvas: HTMLCanvasElement, reducedMotion: boolean) {
     this.canvas = canvas;
@@ -208,10 +210,10 @@ export class Renderer {
       this.stars.push({
         xNorm: Math.random(),
         yNorm: Math.random() * 0.92,
-        r: 0.6 + Math.random() * 1.2,
-        baseOp: 0.16 + Math.random() * 0.36,
+        r: 0.6 + Math.random() * 1.15,
+        baseOp: 0.16 + Math.random() * 0.32,
         phase: Math.random() * Math.PI * 2,
-        speed: 0.5 + Math.random() * 0.9,
+        speed: 0.22 + Math.random() * 0.42,
         hue: Math.random() < 0.55 ? 340 + Math.random() * 25 : 40 + Math.random() * 18,
       });
     }
@@ -220,7 +222,7 @@ export class Renderer {
   private drawStars(now: number): void {
     const ctx = this.ctx;
     for (const s of this.stars) {
-      const tw = this.reducedMotion ? 0.7 : 0.45 + 0.55 * Math.sin((now / 1000) * s.speed + s.phase);
+      const tw = this.reducedMotion ? 0.72 : 0.6 + 0.4 * Math.sin((now / 1000) * s.speed + s.phase);
       ctx.save();
       ctx.globalAlpha = s.baseOp * tw;
       ctx.fillStyle = `hsl(${s.hue}, 78%, 82%)`;
@@ -231,32 +233,65 @@ export class Renderer {
     }
   }
 
+  private getMoonSprite(mr: number): HTMLCanvasElement {
+    const roundedR = Math.round(mr);
+    if (this.moonSprite && this.moonSpriteRadius === roundedR) {
+      return this.moonSprite;
+    }
+    const size = roundedR * 4;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const mctx = c.getContext('2d');
+    if (mctx) {
+      const cx = size / 2;
+      const cy = size / 2;
+      const grad = mctx.createRadialGradient(
+        cx - roundedR * 0.3,
+        cy - roundedR * 0.3,
+        roundedR * 0.1,
+        cx,
+        cy,
+        roundedR
+      );
+      grad.addColorStop(0, 'rgba(255, 245, 228, 0.96)');
+      grad.addColorStop(1, 'rgba(246, 212, 184, 0.84)');
+      mctx.fillStyle = grad;
+      mctx.beginPath();
+      mctx.arc(cx, cy, roundedR, 0, Math.PI * 2);
+      mctx.fill();
+
+      // Carve a clean crescent using destination-out subtraction
+      mctx.globalCompositeOperation = 'destination-out';
+      mctx.beginPath();
+      mctx.arc(cx + roundedR * 0.44, cy - roundedR * 0.24, roundedR * 0.88, 0, Math.PI * 2);
+      mctx.fill();
+    }
+    this.moonSprite = c;
+    this.moonSpriteRadius = roundedR;
+    return c;
+  }
+
   private drawMoon(): void {
     const ctx = this.ctx;
     const isNarrow = this.cssW < 640;
-    const mx = isNarrow ? this.cssW * 0.15 : Math.max(68, this.gridOffsetX * 0.46);
+    const mx = isNarrow ? this.cssW * 0.14 : Math.max(76, this.gridOffsetX * 0.44);
     const my = isNarrow ? Math.max(44, this.cssH * 0.085) : this.cssH * 0.14;
     const mr = isNarrow ? 15 : Math.min(26, this.cssW * 0.022);
 
     ctx.save();
     // Soft moon halo
-    const halo = ctx.createRadialGradient(mx, my, mr * 0.3, mx, my, mr * 4.2);
-    halo.addColorStop(0, 'rgba(255, 224, 186, 0.22)');
-    halo.addColorStop(0.5, 'rgba(235, 115, 139, 0.07)');
+    const halo = ctx.createRadialGradient(mx, my, mr * 0.2, mx, my, mr * 4.0);
+    halo.addColorStop(0, 'rgba(255, 224, 186, 0.20)');
+    halo.addColorStop(0.5, 'rgba(235, 115, 139, 0.06)');
     halo.addColorStop(1, 'rgba(7, 3, 13, 0)');
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(mx, my, mr * 4.2, 0, Math.PI * 2);
+    ctx.arc(mx, my, mr * 4.0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Crescent shape via offscreen-free clipping/evenodd or destination-out layer?
-    // Safe single-path crescent using two intersecting arcs:
-    ctx.fillStyle = 'rgba(252, 232, 206, 0.78)';
-    ctx.beginPath();
-    ctx.arc(mx, my, mr, -Math.PI * 0.38, Math.PI * 0.88, false);
-    ctx.arc(mx + mr * 0.42, my - mr * 0.22, mr * 0.84, Math.PI * 0.72, -Math.PI * 0.45, true);
-    ctx.closePath();
-    ctx.fill();
+    const sprite = this.getMoonSprite(mr);
+    ctx.drawImage(sprite, mx - sprite.width / 2, my - sprite.height / 2);
     ctx.restore();
   }
 
@@ -584,10 +619,10 @@ export class Renderer {
   private computeBlinkOpen(now: number, dt: number): number {
     if (this.reducedMotion) return 1;
     if (this.blinkProgress >= 0) {
-      this.blinkProgress += dt / 0.18;
+      this.blinkProgress += dt / 0.22;
       if (this.blinkProgress >= 1) {
         this.blinkProgress = -1;
-        this.nextBlinkTime = now + 3800 + Math.random() * 2800;
+        this.nextBlinkTime = now + 7500 + Math.random() * 4500;
         return 1;
       }
       return Math.abs(this.blinkProgress * 2 - 1) * 0.92 + 0.08;
