@@ -1,0 +1,336 @@
+/* ─── Reset & base ───────────────────────────────────────────────────────── */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  --velvet: #0a0612;
+  --deep-plum: #1a0a24;
+  --rose: #e8798a;
+  --rose-light: #f2b4be;
+  --gold: #d4a96a;
+  --gold-light: #f0d090;
+  --cream: #f8f0e8;
+  --muted: rgba(248, 240, 232, 0.52);
+  --font-serif: "Cormorant Garamond", "EB Garamond", Georgia, serif;
+  --transition-reveal: 1.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html {
+  height: 100%;
+  color-scheme: dark;
+}
+
+body {
+  min-height: 100%;
+  min-height: 100dvh;
+  background: var(--velvet);
+  color: var(--cream);
+  font-family: var(--font-serif);
+  overflow: hidden; /* portrait stage is full-viewport */
+  display: flex;
+  align-items: stretch;
+}
+
+/* ─── Loading overlay ────────────────────────────────────────────────────── */
+#loading {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  background: var(--velvet);
+  font-family: var(--font-serif);
+  font-size: clamp(1rem, 2.5vw, 1.4rem);
+  color: var(--muted);
+  letter-spacing: 0.08em;
+  z-index: 999;
+  transition: opacity 0.6s ease;
+}
+
+.loading-spinner {
+  font-size: 2.4rem;
+  color: var(--rose);
+  animation: spin-pulse 2s ease-in-out infinite;
+  display: inline-block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loading-spinner {
+    animation: spin-pulse 2s ease-in-out infinite;
+  }
+}
+
+@keyframes spin-pulse {
+  0%, 100% { transform: rotate(0deg) scale(1); opacity: 0.7; }
+  50% { transform: rotate(180deg) scale(1.3); opacity: 1; }
+}
+
+/* ─── Main stage ─────────────────────────────────────────────────────────── */
+#stage {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  overflow: hidden;
+  padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+  padding-left: max(0px, env(safe-area-inset-left, 0px));
+  padding-right: max(0px, env(safe-area-inset-right, 0px));
+}
+
+/* ─── Portrait canvas ────────────────────────────────────────────────────── */
+#portrait-canvas {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: pan-x pan-y; /* allow vertical/horizontal swipe for gaze, don't block scroll */
+}
+
+/* ─── Interaction hint ───────────────────────────────────────────────────── */
+#interaction-hint {
+  position: absolute;
+  bottom: calc(max(5.6rem, 11dvh) + 0.4rem);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: clamp(0.68rem, 1.8vw, 0.88rem);
+  color: var(--muted);
+  letter-spacing: 0.06em;
+  text-align: center;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-reveal);
+  z-index: 10;
+}
+
+#interaction-hint.visible {
+  opacity: 1;
+}
+
+/* Show the right hint based on primary input device */
+.hint-touch { display: none; }
+
+@media (pointer: coarse) {
+  .hint-mouse { display: none; }
+  .hint-touch { display: inline; }
+}
+
+/* ─── Caption block ──────────────────────────────────────────────────────── */
+#caption-block {
+  position: absolute;
+  bottom: max(env(safe-area-inset-bottom, 0px), 1.6rem);
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  z-index: 10;
+  pointer-events: none;
+  width: min(92vw, 42rem);
+}
+
+/* ─── Name title ─────────────────────────────────────────────────────────── */
+.name-title {
+  font-family: var(--font-serif);
+  font-size: clamp(2rem, 7vw, 3.8rem);
+  font-weight: 400;
+  letter-spacing: 0.18em;
+  line-height: 1;
+  text-wrap: balance;
+
+  /* Gold gradient text */
+  background: linear-gradient(
+    135deg,
+    var(--gold-light) 0%,
+    var(--gold) 38%,
+    var(--rose-light) 68%,
+    var(--gold-light) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: var(--gold); /* fallback */
+
+  opacity: 0;
+  translate: 0 1.4rem;
+  transition:
+    opacity var(--transition-reveal),
+    translate var(--transition-reveal);
+}
+
+#caption.visible {
+  opacity: 1;
+  translate: 0 0;
+}
+
+.name-sep {
+  font-size: 0.65em;
+  opacity: 0.78;
+  letter-spacing: 0.08em;
+}
+
+/* ─── Love verse ─────────────────────────────────────────────────────────── */
+.love-verse {
+  font-family: var(--font-serif);
+  font-size: clamp(0.82rem, 2.2vw, 1.08rem);
+  font-style: italic;
+  font-weight: 400;
+  line-height: 1.72;
+  color: var(--rose-light);
+  opacity: 0;
+  translate: 0 1rem;
+  transition:
+    opacity var(--transition-reveal) 0.28s,
+    translate var(--transition-reveal) 0.28s;
+  text-wrap: pretty;
+}
+
+#subtitle.visible {
+  opacity: 1;
+  translate: 0 0;
+}
+
+.love-verse em {
+  font-style: italic;
+  color: var(--gold-light);
+}
+
+/* ─── From line ──────────────────────────────────────────────────────────── */
+.from-line {
+  font-size: clamp(0.74rem, 1.8vw, 0.9rem);
+  color: var(--muted);
+  letter-spacing: 0.1em;
+  margin-top: 0.1rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1.2s ease 0.55s;
+}
+
+#subtitle.visible ~ .from-line,
+.from-line.visible {
+  opacity: 1;
+}
+
+/* Make from-line appear together with subtitle */
+#caption-block:has(#subtitle.visible) .from-line {
+  opacity: 1;
+}
+
+.from-name {
+  font-style: italic;
+  color: var(--rose-light);
+}
+
+.from-heart {
+  color: var(--rose);
+  font-size: 1.1em;
+  margin-left: 0.22em;
+  display: inline-block;
+  animation: heartbeat 2.4s ease-in-out 1.4s infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .from-heart {
+    animation: heartbeat 2.4s ease-in-out 1.4s infinite;
+  }
+}
+
+@keyframes heartbeat {
+  0%, 100% { transform: scale(1); }
+  14% { transform: scale(1.28); }
+  28% { transform: scale(1); }
+  42% { transform: scale(1.14); }
+  56% { transform: scale(1); }
+}
+
+/* ─── Replay button ──────────────────────────────────────────────────────── */
+.replay-btn {
+  position: absolute;
+  top: max(env(safe-area-inset-top, 0px), 1rem);
+  right: max(env(safe-area-inset-right, 0px), 1rem);
+  z-index: 20;
+  font-family: var(--font-serif);
+  font-size: 0.82rem;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 2rem;
+  padding: 0.42rem 1rem;
+  cursor: pointer;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1s ease 0.8s, background 0.2s ease, color 0.2s ease;
+  backdrop-filter: blur(4px);
+}
+
+.replay-btn.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.replay-btn:hover,
+.replay-btn:focus-visible {
+  background: rgba(212, 169, 106, 0.14);
+  color: var(--gold-light);
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+}
+
+/* ─── Skip link (accessibility) ──────────────────────────────────────────── */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  white-space: nowrap !important;
+}
+
+/* ─── Responsive adjustments ─────────────────────────────────────────────── */
+@media (max-width: 480px) {
+  .love-verse {
+    font-size: 0.82rem;
+    line-height: 1.65;
+  }
+
+  .name-title {
+    font-size: clamp(1.6rem, 9vw, 2.6rem);
+  }
+
+  #interaction-hint {
+    bottom: calc(max(4.5rem, 10dvh) + 0.4rem);
+  }
+}
+
+@media (max-height: 600px) {
+  .love-verse {
+    font-size: 0.76rem;
+    line-height: 1.55;
+  }
+  .name-title {
+    font-size: 1.9rem;
+  }
+  #caption-block {
+    gap: 0.3rem;
+  }
+}
