@@ -1,27 +1,16 @@
 /* ─── Reset & base ───────────────────────────────────────────────────────── */
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
+*,*::before,*::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
   --velvet: #080410;
   --rose: #e8798a;
   --rose-light: #f2b4be;
-  --gold: #d4a96a;
-  --gold-light: #f0d090;
   --cream: #f8f0e8;
-  --muted: rgba(248, 240, 232, 0.44);
+  --muted: rgba(248,240,232,0.42);
   --font-serif: "Cormorant Garamond", Georgia, serif;
 }
 
-html {
-  height: 100%;
-  color-scheme: dark;
-}
+html { height: 100%; color-scheme: dark; }
 
 body {
   min-height: 100dvh;
@@ -32,155 +21,100 @@ body {
   align-items: stretch;
 }
 
-/* ─── Loading overlay ────────────────────────────────────────────────────── */
+/* ─── Loading ────────────────────────────────────────────────────────────── */
 #loading {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1rem;
+  position: fixed; inset: 0;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 1rem;
   background: var(--velvet);
   font-family: var(--font-serif);
-  font-size: clamp(0.95rem, 2.2vw, 1.3rem);
-  color: var(--muted);
-  letter-spacing: 0.08em;
+  font-size: clamp(0.95rem, 2vw, 1.3rem);
+  color: var(--muted); letter-spacing: 0.08em;
   z-index: 999;
 }
 
 .loading-spinner {
-  font-size: 2.2rem;
-  color: var(--rose);
-  display: inline-block;
+  font-size: 2.2rem; color: var(--rose); display: inline-block;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .loading-spinner {
-    animation: spin-pulse 2s ease-in-out infinite;
-  }
+  .loading-spinner { animation: spin-pulse 2s ease-in-out infinite; }
 }
-
 @keyframes spin-pulse {
-  0%, 100% { transform: rotate(0deg) scale(1); opacity: 0.7; }
-  50%       { transform: rotate(180deg) scale(1.3); opacity: 1; }
+  0%,100% { transform: rotate(0deg) scale(1); opacity:.7; }
+  50%      { transform: rotate(180deg) scale(1.3); opacity:1; }
 }
 
 /* ─── Stage ──────────────────────────────────────────────────────────────── */
 #stage {
   position: relative;
-  width: 100%;
-  height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  width: 100%; height: 100dvh;
   overflow: hidden;
-  padding: max(env(safe-area-inset-top,0px),0px)
-           max(env(safe-area-inset-right,0px),0px)
-           max(env(safe-area-inset-bottom,0px),0px)
-           max(env(safe-area-inset-left,0px),0px);
 }
 
-/* ─── Portrait canvas — fills full viewport ──────────────────────────────── */
+/* ─── Canvas — full viewport ─────────────────────────────────────────────── */
 #portrait-canvas {
   display: block;
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  touch-action: none; /* we handle all touch ourselves */
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  /* touch-action none so ALL pointer events (all directions) reach our handler */
+  touch-action: none;
+  cursor: none;         /* hide cursor so the gaze effect is more magical */
 }
 
 /* ─── Signature ──────────────────────────────────────────────────────────── */
 #signature {
   position: absolute;
-  bottom: max(env(safe-area-inset-bottom, 0px), 1.4rem);
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: max(env(safe-area-inset-bottom,0px), 1.2rem);
+  left: 50%; transform: translateX(-50%);
   font-family: var(--font-serif);
-  font-size: clamp(1rem, 2.8vw, 1.5rem);
-  font-weight: 300;
-  font-style: italic;
-  letter-spacing: 0.18em;
+  font-size: clamp(1rem, 2.6vw, 1.4rem);
+  font-weight: 300; font-style: italic;
+  letter-spacing: 0.20em;
   color: var(--muted);
-  display: flex;
-  align-items: center;
-  gap: 0.4em;
+  display: flex; align-items: center; gap: 0.4em;
   white-space: nowrap;
-  z-index: 10;
-  pointer-events: none;
-  opacity: 0;
-  translate: 0 0.6rem;
-  transition: opacity 1.6s cubic-bezier(0.22,1,0.36,1),
-              translate 1.6s cubic-bezier(0.22,1,0.36,1);
+  z-index: 10; pointer-events: none;
+  opacity: 0; translate: 0 0.6rem;
+  transition: opacity 1.8s cubic-bezier(.22,1,.36,1),
+              translate 1.8s cubic-bezier(.22,1,.36,1);
 }
 
-#signature.visible {
-  opacity: 1;
-  translate: 0 0;
-}
+#signature.visible { opacity: 1; translate: 0 0; }
 
-.from-name {
-  color: var(--rose-light);
-}
-
-.from-heart {
-  color: var(--rose);
-  font-style: normal;
-}
+.from-name { color: var(--rose-light); }
+.from-heart { color: var(--rose); font-style: normal; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .from-heart {
-    animation: heartbeat 2.6s ease-in-out 1s infinite;
-  }
+  .from-heart { animation: heartbeat 2.6s ease-in-out 1.2s infinite; }
 }
-
 @keyframes heartbeat {
-  0%,100% { transform: scale(1); }
-  14%     { transform: scale(1.32); }
-  28%     { transform: scale(1); }
-  42%     { transform: scale(1.16); }
-  56%     { transform: scale(1); }
+  0%,100% { transform:scale(1); }
+  14%     { transform:scale(1.34); }
+  28%     { transform:scale(1); }
+  42%     { transform:scale(1.16); }
+  56%     { transform:scale(1); }
 }
 
 /* ─── Replay button ──────────────────────────────────────────────────────── */
 #replay-btn {
   position: absolute;
-  top: max(env(safe-area-inset-top, 0px), 1rem);
-  right: max(env(safe-area-inset-right, 0px), 1rem);
+  top: max(env(safe-area-inset-top,0px),0.8rem);
+  right: max(env(safe-area-inset-right,0px),0.8rem);
   z-index: 20;
-  font-size: 1.1rem;
-  color: var(--muted);
+  font-size: 1rem; color: var(--muted);
   background: rgba(255,255,255,0.05);
-  border: 1px solid rgba(255,255,255,0.1);
+  border: 1px solid rgba(255,255,255,0.10);
   border-radius: 50%;
-  width: 44px;
-  height: 44px;
+  width: 44px; height: 44px;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 1s ease 0.5s, background 0.2s ease;
+  display: flex; align-items: center; justify-content: center;
+  opacity: 0; pointer-events: none;
+  transition: opacity 1s ease 0.5s, background 0.2s;
   backdrop-filter: blur(6px);
 }
-
-#replay-btn.visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-#replay-btn:hover,
-#replay-btn:focus-visible {
-  background: rgba(212, 169, 106, 0.18);
-  color: var(--gold-light);
-  outline: 2px solid var(--gold);
-  outline-offset: 3px;
-}
-
-/* ─── Responsive ─────────────────────────────────────────────────────────── */
-@media (max-width: 480px) {
-  #signature { font-size: clamp(0.9rem, 5vw, 1.2rem); }
+#replay-btn.visible { opacity: 1; pointer-events: auto; }
+#replay-btn:hover, #replay-btn:focus-visible {
+  background: rgba(212,169,106,0.18); color: #f0d090;
+  outline: 2px solid #d4a96a; outline-offset: 3px;
 }

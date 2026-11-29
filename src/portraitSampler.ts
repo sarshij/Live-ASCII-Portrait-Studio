@@ -1,16 +1,28 @@
 import { EYE_SOCKETS, SOURCE_SIZE, sampleEyePixel } from './eyeGeometry';
 
 /**
- * Dense → sparse ramp: bright areas = sparse glyphs, dark areas = bold glyphs.
- * This ramp is specifically tuned for a dark background so the portrait reads
- * as a continuous tonal image (not flat blocks).
+ * Photo-realistic ASCII ramp — ordered from lightest coverage (space) to
+ * fullest coverage (solid block █).  On a dark canvas, more coverage means
+ * MORE of the character's color is visible, so bright/warm skin tones map to
+ * dense characters and deep shadows map to sparse glyphs.
+ *
+ * The mix of block elements (░ ▒ ▓ █) gives photo-solid tonal fills;
+ * the alphanumeric chars give micro-texture that reveals facial detail.
  */
-const ASCII_RAMP   = ' .\'`^",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$';
-const RAMP_LEN     = ASCII_RAMP.length;
+const ASCII_RAMP =
+  " `·.'-,:;i!|/\\()[]{}ltfjrxnuvczXYUJCLQ0OZmwqpdbkhao*░+▒#%W@M&8B$▓█";
+const RAMP_LEN = ASCII_RAMP.length;
+
+/** Character-cell aspect ratio.
+ *  Courier New advance-width ≈ 0.6 × em. So to tile perfectly:
+ *  charAspect = rows/cols = cellPxW/cellPxH = 0.6
+ *  → font-size = cellPxH, char physical width = 0.6*cellPxH = cellPxW ✓
+ */
+export const CHAR_ASPECT = 0.60;
 
 export interface PortraitCell {
   col: number; row: number;
-  ix: number;  iy: number;
+  ix:  number; iy:  number;
   cellW: number; cellH: number;
   alpha: number;
   r: number; g: number; b: number;
@@ -27,37 +39,36 @@ export interface SampledPortrait {
 }
 
 function clampByte(v: number): number {
-  return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+  return v < 0 ? 0 : v > 255 ? 255 : v + 0.5 | 0;
 }
 
-/** Flood-fill background (neutral-white studio bg) starting from edges. */
+/** Flood-fill BFS background removal — only erases the neutral studio-white bg. */
 function buildForegroundMask(data: Uint8ClampedArray, size: number): Float32Array {
   const total = size * size;
   const isBg  = new Uint8Array(total);
   const queue = new Int32Array(total);
   let head = 0, tail = 0;
 
-  const isNeutralWhite = (idx: number): boolean => {
+  const isBgPixel = (idx: number): boolean => {
     const p = idx * 4;
-    const r = data[p], g = data[p+1], b = data[p+2];
-    return Math.min(r,g,b) > 212 && (Math.max(r,g,b) - Math.min(r,g,b)) < 28
-      && (0.299*r + 0.587*g + 0.114*b) > 220;
+    const r = data[p], g = data[p + 1], b = data[p + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const sat = Math.max(r, g, b) - Math.min(r, g, b);
+    return lum > 218 && sat < 30;
   };
 
   const enqueue = (idx: number) => {
-    if (isBg[idx] || !isNeutralWhite(idx)) return;
+    if (idx < 0 || idx >= total || isBg[idx] || !isBgPixel(idx)) return;
     isBg[idx] = 1; queue[tail++] = idx;
   };
 
-  for (let x = 0; x < size; x++) enqueue(x);
-  for (let y = 0; y < size - 10; y++) {
-    enqueue(y * size);
-    enqueue(y * size + size - 1);
-  }
+  // Seed from all 4 edges
+  for (let x = 0; x < size; x++) { enqueue(x); enqueue((size-1)*size+x); }
+  for (let y = 1; y < size-1; y++) { enqueue(y*size); enqueue(y*size+size-1); }
 
   while (head < tail) {
     const idx = queue[head++];
-    const x = idx % size, y = (idx - x) / size;
+    const x = idx % size, y = (idx / size) | 0;
     if (x > 0)        enqueue(idx - 1);
     if (x < size - 1) enqueue(idx + 1);
     if (y > 0)        enqueue(idx - size);
@@ -70,24 +81,25 @@ function buildForegroundMask(data: Uint8ClampedArray, size: number): Float32Arra
       const idx = y * size + x;
       if (isBg[idx]) { alpha[idx] = 0; continue; }
 
-      let bgN = 0, total2 = 0;
+      // 2-pixel feathering at edges
+      let bgN = 0, tot = 0;
       for (let dy = -2; dy <= 2; dy++) {
         const ny = y + dy; if (ny < 0 || ny >= size) continue;
         for (let dx = -2; dx <= 2; dx++) {
           const nx = x + dx; if (nx < 0 || nx >= size) continue;
-          total2++;
+          tot++;
           if (isBg[ny * size + nx]) bgN++;
         }
       }
-      let a = 1 - (bgN / total2) * 1.18;
-      if (y > size - 24) a *= (size - y) / 24; // soft bottom fade
+      let a = 1 - (bgN / tot) * 1.2;
+      // Soft bottom fade (jacket/collar area blends into bg naturally)
+      if (y > size - 28) a *= (size - y) / 28;
       alpha[idx] = Math.max(0, Math.min(1, a));
     }
   }
   return alpha;
 }
 
-/** Sample portrait into an ASCII grid. */
 export function samplePortrait(img: HTMLImageElement, cols: number): SampledPortrait {
   const off = document.createElement('canvas');
   off.width = off.height = SOURCE_SIZE;
@@ -96,15 +108,13 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
   const { data } = ctx.getImageData(0, 0, SOURCE_SIZE, SOURCE_SIZE);
   const fgAlpha = buildForegroundMask(data, SOURCE_SIZE);
 
-  // charAspect ≈ 0.5 for Courier New gives 1:1 face proportions
-  const charAspect = 0.50;
-  const rows = Math.round(cols * charAspect);
+  const rows  = Math.round(cols * CHAR_ASPECT);   // ≈ 0.60 × cols
   const cellW = SOURCE_SIZE / cols;
   const cellH = SOURCE_SIZE / rows;
 
   const getLum = (x: number, y: number): number => {
-    const cx = Math.max(0, Math.min(SOURCE_SIZE - 1, Math.round(x)));
-    const cy = Math.max(0, Math.min(SOURCE_SIZE - 1, Math.round(y)));
+    const cx = Math.max(0, Math.min(SOURCE_SIZE-1, x + 0.5 | 0));
+    const cy = Math.max(0, Math.min(SOURCE_SIZE-1, y + 0.5 | 0));
     const p  = (cy * SOURCE_SIZE + cx) * 4;
     return 0.299 * data[p] + 0.587 * data[p+1] + 0.114 * data[p+2];
   };
@@ -117,83 +127,80 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
       const yS = Math.floor(row * cellH), yE = Math.min(SOURCE_SIZE, Math.ceil((row+1) * cellH));
 
       let sumR = 0, sumG = 0, sumB = 0, sumA = 0, count = 0;
-
       for (let py = yS; py < yE; py++) {
         for (let px = xS; px < xE; px++) {
           const idx = py * SOURCE_SIZE + px;
           const a   = fgAlpha[idx];
           const p   = idx * 4;
-          sumA += a; sumR += data[p]*a; sumG += data[p+1]*a; sumB += data[p+2]*a;
+          sumA += a;
+          sumR += data[p]   * a;
+          sumG += data[p+1] * a;
+          sumB += data[p+2] * a;
           count++;
         }
       }
-
-      if (!count || sumA / count < 0.09) continue;
+      if (!count || sumA / count < 0.08) continue;
 
       const avgA = sumA / count;
-      const inv  = 1 / Math.max(avgA, 0.09);
+      const inv  = 1 / Math.max(avgA, 0.08);
       let r = sumR / count * inv;
       let g = sumG / count * inv;
       let b = sumB / count * inv;
 
       const ix = (col + 0.5) * cellW;
       const iy = (row + 0.5) * cellH;
-      const ci = Math.round(ix), cy2 = Math.round(iy);
+      const ci = ix + 0.5 | 0;
+      const cy = iy + 0.5 | 0;
 
-      // ── Sobel edge magnitude ─────────────────────────────────────────────
+      // ── Sobel edge magnitude (3×3) ────────────────────────────────────────
       const gx =
-        getLum(ci+1,cy2-1) + 2*getLum(ci+1,cy2) + getLum(ci+1,cy2+1) -
-        getLum(ci-1,cy2-1) - 2*getLum(ci-1,cy2) - getLum(ci-1,cy2+1);
+        (getLum(ci+1,cy-1) + 2*getLum(ci+1,cy) + getLum(ci+1,cy+1)) -
+        (getLum(ci-1,cy-1) + 2*getLum(ci-1,cy) + getLum(ci-1,cy+1));
       const gy =
-        getLum(ci-1,cy2+1) + 2*getLum(ci,cy2+1) + getLum(ci+1,cy2+1) -
-        getLum(ci-1,cy2-1) - 2*getLum(ci,cy2-1) - getLum(ci+1,cy2-1);
-      const edge = Math.min(1, Math.hypot(gx, gy) / 180);
+        (getLum(ci-1,cy+1) + 2*getLum(ci,cy+1) + getLum(ci+1,cy+1)) -
+        (getLum(ci-1,cy-1) + 2*getLum(ci,cy-1) + getLum(ci+1,cy-1));
+      const edge = Math.min(1, Math.hypot(gx, gy) / 160);
 
-      // ── Color enhancement: boost saturation, deepen shadows ───────────────
       const rawLum = 0.299 * r + 0.587 * g + 0.114 * b;
 
-      // Increase saturation by pushing away from grey
-      const satBoost = 1.22;
+      // ── Color fidelity: preserve natural photo tones ──────────────────────
+      // Light gamma lift so dark hair/jacket stays non-black but reads as dark
+      if (rawLum < 60) {
+        const lift = (60 - rawLum) * 0.42;
+        r = clampByte(r + lift * 1.05);
+        g = clampByte(g + lift * 0.88);
+        b = clampByte(b + lift * 1.08);
+      }
+
+      // Mild saturation nudge to keep skin warm, not grey
+      const satBoost = 1.14;
       r = clampByte(rawLum + (r - rawLum) * satBoost);
       g = clampByte(rawLum + (g - rawLum) * satBoost);
       b = clampByte(rawLum + (b - rawLum) * satBoost);
 
-      // Dark-floor lift: so very dark hair/blazer glyphs are still visible
-      if (rawLum < 55) {
-        const lift = (55 - rawLum) * 0.52;
-        r = clampByte(r + lift * 1.08);
-        g = clampByte(g + lift * 0.90);
-        b = clampByte(b + lift * 1.14);
-      }
+      // ── S-curve contrast (makes face pop against velvet bg) ──────────────
+      const t0 = rawLum / 255;
+      const t1 = t0 < 0.5 ? 2*t0*t0 : 1 - Math.pow(-2*t0+2,2)/2; // smooth-step
+      const enhLum = t1 * 255;
 
-      // ── Contrast S-curve ──────────────────────────────────────────────────
-      const contrastLum = rawLum / 255;
-      const curved      = contrastLum < 0.5
-        ? 2 * contrastLum * contrastLum
-        : 1 - Math.pow(-2 * contrastLum + 2, 2) / 2;
-      // Use enhanced lum for glyph selection
-      const enhancedLum = curved * 255;
-
-      // ── ASCII glyph selection ─────────────────────────────────────────────
-      // Dark → dense ramp characters, bright → sparse
-      // Edge pixels get a denser character to sharpen structural lines
-      const tonal = Math.min(1, Math.max(0,
-        (enhancedLum / 255) * 0.82 + edge * 0.20
-      ));
+      // ── Glyph selection ───────────────────────────────────────────────────
+      // High lum → dense char (fully visible skin tone)
+      // Low  lum → sparse char (barely-there shadow / hair texture)
+      const tonal   = Math.min(1, Math.max(0, enhLum / 255 * 0.84 + edge * 0.18));
       const charIdx = Math.min(RAMP_LEN - 1, Math.floor(tonal * (RAMP_LEN - 1)));
-      const char    = ASCII_RAMP[charIdx];
 
-      // ── Eye socket detection ──────────────────────────────────────────────
+      // ── Eye socket tagging ────────────────────────────────────────────────
       let eyeIndex = -1;
       for (let e = 0; e < EYE_SOCKETS.length; e++) {
         const eye = EYE_SOCKETS[e];
         if (
-          Math.abs(ix - eye.cx) <= eye.rx + cellW * 0.9 &&
-          Math.abs(iy - eye.cy) <= Math.max(eye.ryTop, eye.ryBot) + cellH * 0.9
+          Math.abs(ix - eye.cx) <= eye.rx + cellW * 0.95 &&
+          Math.abs(iy - eye.cy) <= Math.max(eye.ryTop, eye.ryBot) + cellH * 0.95
         ) { eyeIndex = e; break; }
       }
 
-      cells.push({ col, row, ix, iy, cellW, cellH, alpha: avgA, r, g, b, char, edge, eyeIndex });
+      cells.push({ col, row, ix, iy, cellW, cellH, alpha: avgA,
+        r, g, b, char: ASCII_RAMP[charIdx], edge, eyeIndex });
     }
   }
 
@@ -204,11 +211,11 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
   };
 }
 
+// ── Dynamic eye evaluation (3×3 supersample) ─────────────────────────────────
 export interface DynamicEyeStyle {
   char: string; r: number; g: number; b: number; alpha: number;
 }
 
-/** Supersample (3×3) an eye cell for smooth gaze-shift. */
 export function evaluateEyeCell(
   cell: PortraitCell,
   gazeX: number, gazeY: number,
@@ -250,16 +257,18 @@ export function evaluateEyeCell(
   const avE = accEdge * inv;
   const avS = accSparkle * inv;
 
-  if (avS > 0.28) return { char: '✦', r: 255, g: 248, b: 246, alpha: cell.alpha };
+  if (avS > 0.26) return { char: '✦', r: 255, g: 248, b: 246, alpha: cell.alpha };
 
-  const tonal = lum < 50
-    ? 0.88 - (lum / 50) * 0.26
-    : Math.min(1, (lum / 255) * 0.80 + avE * 0.38);
-  const ci    = Math.min(RAMP_LEN - 1, Math.floor(tonal * (RAMP_LEN - 1)));
+  const tonal  = lum < 50
+    ? 0.86 - (lum / 50) * 0.28
+    : Math.min(1, (lum / 255) * 0.78 + avE * 0.40);
+  const ci     = Math.min(RAMP_LEN - 1, Math.floor(tonal * (RAMP_LEN - 1)));
 
-  const finalR = lum < 30 ? Math.max(r, 36) : r;
-  const finalG = lum < 30 ? Math.max(g, 22) : g;
-  const finalB = lum < 30 ? Math.max(b, 24) : b;
-
-  return { char: ASCII_RAMP[ci], r: finalR, g: finalG, b: finalB, alpha: cell.alpha };
+  return {
+    char: ASCII_RAMP[ci],
+    r: lum < 28 ? Math.max(r, 38) : r,
+    g: lum < 28 ? Math.max(g, 24) : g,
+    b: lum < 28 ? Math.max(b, 26) : b,
+    alpha: cell.alpha,
+  };
 }

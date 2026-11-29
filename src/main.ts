@@ -21,8 +21,8 @@ let animFrameId = 0;
 let lastTime = 0;
 let signatureShown = false;
 
-// 90 columns → very detailed, recognisable portrait
-const ASCII_COLS = 90;
+// 100 columns → finer detail, more faithful to photo proportions
+const ASCII_COLS = 100;
 
 // ── Load + sample portrait ────────────────────────────────────────────────────
 async function loadPortrait(): Promise<ReturnType<typeof samplePortrait>> {
