@@ -205,7 +205,7 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
   const { data } = ctx.getImageData(0, 0, SOURCE_SIZE, SOURCE_SIZE);
   const fgAlpha = buildForegroundMask(data, SOURCE_SIZE);
 
-  // Radius-5 smooth skin buffer & radius-1 micro-detail buffer (foreground-masked)
+  // Radius-5 smooth skin buffer and radius-1 micro-detail buffer
   const skinBlur = buildForegroundBlur(data, fgAlpha, SOURCE_SIZE, 5);
   const microBlur = buildForegroundBlur(data, fgAlpha, SOURCE_SIZE, 1);
 
@@ -295,50 +295,24 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
         b = Math.min(255, b + detail * 0.30);
       }
 
-      // Soften overly warm orange flash & harmonize left/right cheek skin tone
-      const cLum = 0.299 * r + 0.587 * g + 0.114 * b;
-      if (r > 125 && r - b > 22) {
-        g = Math.min(255, g * 1.09 + 10);
-        b = Math.min(255, b * 1.2 + 16);
-        const balLum = 182 + (cLum - 182) * 0.55;
-        const sc = balLum / Math.max(1, cLum);
-        r = Math.min(255, r * sc);
-        g = Math.min(255, g * sc);
-        b = Math.min(255, b * sc);
-      }
+      // Preserve the photo's natural color balance; only gamma-correct the
+      // sampled pixels enough to keep midtones legible on the dark backdrop.
+      r = clampByte(Math.pow(r / 255, 0.92) * 255);
+      g = clampByte(Math.pow(g / 255, 0.92) * 255);
+      b = clampByte(Math.pow(b / 255, 0.92) * 255);
 
-      // Delicate rose lip tint (upper/lower lips & Cupid's bow)
-      if (ix >= 203 && ix <= 257 && iy >= 280 && iy <= 312) {
-        const lw =
-          Math.max(0, 1 - Math.abs(ix - 230) / 27) *
-          Math.max(0, 1 - Math.abs(iy - 296) / 16);
-        r = Math.min(255, r + 22 * lw);
-        g = Math.max(0, g - 14 * lw);
-        b = Math.min(255, b + 8 * lw);
-      }
-
-      // Subtle natural cheek warmth
-      for (const bx of [176, 284]) {
-        const dCheek = Math.hypot((ix - bx) / 26, (iy - 234) / 18);
-        if (dCheek < 1) {
-          const bw = (1 - dCheek) * 0.58;
-          r = Math.min(255, r + 14 * bw);
-          g = Math.max(0, g - 4 * bw);
-          b = Math.min(255, b + 6 * bw);
-        }
-      }
-
-      // Gentle gamma lift so dark hair & blazer stay richly visible on velvet night
-      r = clampByte(Math.pow(r / 255, 0.85) * 255);
-      g = clampByte(Math.pow(g / 255, 0.85) * 255);
-      b = clampByte(Math.pow(b / 255, 0.85) * 255);
+      const faceDist = Math.hypot((ix - 230) / 108, (iy - 205) / 134);
+      const faceEdge = Math.max(0, Math.min(1, (1.06 - faceDist) / 0.24));
+      const faceMask = faceEdge * faceEdge * (3 - 2 * faceEdge);
+      const skinHue =
+        Math.max(0, Math.min(1, (r0 - g0 - 5) / 20)) *
+        Math.max(0, Math.min(1, (g0 - b0 - 4) / 18));
+      const skinLift = 16 * faceMask * skinHue;
+      r = clampByte(r + skinLift);
+      g = clampByte(g + skinLift);
+      b = clampByte(b + skinLift);
 
       const fLum = 0.299 * r + 0.587 * g + 0.114 * b;
-      if (fLum < 42 && avgA > 0.5) {
-        r = clampByte(r + 18);
-        g = clampByte(g + 13);
-        b = clampByte(b + 20);
-      }
 
       // Fade outer hair edge smoothly instead of glowing white/gray
       if (avgA < 0.72) {

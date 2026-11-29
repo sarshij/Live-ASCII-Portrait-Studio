@@ -16,6 +16,7 @@ interface FloatHeart {
   kind: 'heart' | 'spark';
   char: string;
   swayPhase: number;
+  side: -1 | 1;
 }
 
 interface RosePetal {
@@ -32,6 +33,7 @@ interface RosePetal {
   hue: number;
   light: number;
   alpha: number;
+  side: -1 | 1;
 }
 
 interface Bird {
@@ -55,6 +57,7 @@ interface Star {
   phase: number;
   speed: number;
   hue: number;
+  side: -1 | 1;
 }
 
 interface TrailSpark {
@@ -67,6 +70,7 @@ interface TrailSpark {
   life: number;
   isHeart: boolean;
   hue: number;
+  side: -1 | 1;
 }
 
 const SPARK_CHARS = ['✦', '✧', '♡', '⋆', '˚'];
@@ -100,8 +104,8 @@ export class Renderer {
   private trail: TrailSpark[] = [];
   private sceneInitDone = false;
 
-  // Natural involuntary blink state (gentle blink every ~8–12 seconds)
-  private nextBlinkTime = performance.now() + 8200;
+  // Natural involuntary blink state (about once every two seconds)
+  private nextBlinkTime = performance.now() + 2000;
   private blinkProgress = -1;
   private moonSprite: HTMLCanvasElement | null = null;
   private moonSpriteRadius = 0;
@@ -122,20 +126,62 @@ export class Renderer {
     this.particleSystem = ps;
   }
 
+  private sideXRange(side: -1 | 1, padding: number): { min: number; max: number } {
+    const portraitLeft = this.gridOffsetX;
+    const portraitRight = this.gridOffsetX + this.portraitPxW;
+    const min = padding;
+    const max = Math.max(min, this.cssW - padding);
+    const sideMin = side < 0 ? min : Math.min(max, portraitRight + padding);
+    const sideMax = side < 0 ? Math.min(max, portraitLeft - padding) : max;
+    if (sideMin > sideMax) {
+      const center = side < 0 ? portraitLeft * 0.5 : (portraitRight + this.cssW) * 0.5;
+      return { min: center, max: center };
+    }
+    return { min: sideMin, max: sideMax };
+  }
+
+  private confineSideX(x: number, side: -1 | 1, padding: number): number {
+    const range = this.sideXRange(side, padding);
+    return Math.max(range.min, Math.min(range.max, x));
+  }
+
+  private randomSideX(side: -1 | 1, padding: number): number {
+    const range = this.sideXRange(side, padding);
+    return range.min + Math.random() * (range.max - range.min);
+  }
+
+  private clipSideGutters(): void {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.rect(0, 0, this.gridOffsetX, this.cssH);
+    ctx.rect(
+      this.gridOffsetX + this.portraitPxW,
+      0,
+      this.cssW - this.gridOffsetX - this.portraitPxW,
+      this.cssH
+    );
+    ctx.clip();
+  }
+
   addCursorTrail(x: number, y: number, isTouch: boolean): void {
     if (this.reducedMotion) return;
+    const portraitRight = this.gridOffsetX + this.portraitPxW;
+    if (x > this.gridOffsetX && x < portraitRight) return;
+    const side: -1 | 1 = x <= this.gridOffsetX ? -1 : 1;
     const count = isTouch ? 2 : 1;
     for (let i = 0; i < count; i++) {
+      const size = 5 + Math.random() * 5;
       this.trail.push({
-        x: x + (Math.random() - 0.5) * 8,
+        x: this.confineSideX(x + (Math.random() - 0.5) * 8, side, size * 0.8 + 3),
         y: y + (Math.random() - 0.5) * 8,
         vx: (Math.random() - 0.5) * 18,
         vy: -(12 + Math.random() * 20),
-        size: 5 + Math.random() * 5,
+        size,
         age: 0,
         life: 0.65 + Math.random() * 0.45,
         isHeart: Math.random() < 0.42,
         hue: Math.random() < 0.65 ? 342 + Math.random() * 14 : 38 + Math.random() * 12,
+        side,
       });
     }
     if (this.trail.length > 48) {
@@ -191,7 +237,7 @@ export class Renderer {
 
     const sigStrip = Math.max(46, Math.min(72, h * 0.085));
     const topPad = Math.max(12, h * 0.03);
-    const availW = w * (w < 640 ? 0.94 : 0.88);
+    const availW = w * (w < 640 ? 0.84 : 0.88);
     const availH = Math.max(140, h - sigStrip - topPad);
     const size = Math.min(availW, availH);
 
@@ -206,7 +252,8 @@ export class Renderer {
   // ── Stars & Crescent Moon ─────────────────────────────────────────────────
   private initStars(): void {
     this.stars = [];
-    for (let i = 0; i < 65; i++) {
+    const count = this.cssW < 640 ? 32 : 65;
+    for (let i = 0; i < count; i++) {
       this.stars.push({
         xNorm: Math.random(),
         yNorm: Math.random() * 0.92,
@@ -215,6 +262,7 @@ export class Renderer {
         phase: Math.random() * Math.PI * 2,
         speed: 0.22 + Math.random() * 0.42,
         hue: Math.random() < 0.55 ? 340 + Math.random() * 25 : 40 + Math.random() * 18,
+        side: Math.random() < 0.5 ? -1 : 1,
       });
     }
   }
@@ -223,11 +271,12 @@ export class Renderer {
     const ctx = this.ctx;
     for (const s of this.stars) {
       const tw = this.reducedMotion ? 0.72 : 0.6 + 0.4 * Math.sin((now / 1000) * s.speed + s.phase);
+      const range = this.sideXRange(s.side, s.r + 1);
       ctx.save();
       ctx.globalAlpha = s.baseOp * tw;
       ctx.fillStyle = `hsl(${s.hue}, 78%, 82%)`;
       ctx.beginPath();
-      ctx.arc(s.xNorm * this.cssW, s.yNorm * this.cssH, s.r, 0, Math.PI * 2);
+      ctx.arc(range.min + s.xNorm * (range.max - range.min), s.yNorm * this.cssH, s.r, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -371,12 +420,14 @@ export class Renderer {
   }
 
   private makePetal(randomY = false): RosePetal {
+    const size = 6 + Math.random() * 7;
+    const side: -1 | 1 = Math.random() < 0.5 ? -1 : 1;
     return {
-      x: Math.random() * this.cssW,
+      x: this.randomSideX(side, size * 0.95 + 3),
       y: randomY ? Math.random() * this.cssH : -24 - Math.random() * 40,
       vx: -8 + Math.random() * 20,
       vy: 16 + Math.random() * 20,
-      size: 6 + Math.random() * 7,
+      size,
       rot: Math.random() * Math.PI * 2,
       rotSpeed: (Math.random() - 0.5) * 1.3,
       flipPhase: Math.random() * Math.PI * 2,
@@ -385,13 +436,18 @@ export class Renderer {
       hue: 338 + Math.random() * 18,
       light: 44 + Math.random() * 22,
       alpha: 0.28 + Math.random() * 0.34,
+      side,
     };
   }
 
   private updatePetals(dt: number, now: number): void {
     for (let i = 0; i < this.petals.length; i++) {
       const p = this.petals[i];
-      p.x += (p.vx + Math.sin((now / 1000) * 1.1 + p.swayPhase) * 14) * dt;
+      p.x = this.confineSideX(
+        p.x + (p.vx + Math.sin((now / 1000) * 1.1 + p.swayPhase) * 14) * dt,
+        p.side,
+        p.size * 0.95 + 3
+      );
       p.y += p.vy * dt;
       p.rot += p.rotSpeed * dt;
       p.flipPhase += p.flipSpeed * dt;
@@ -528,20 +584,15 @@ export class Renderer {
     if (this.heartSpawnTimer > 0.35) {
       this.heartSpawnTimer = 0;
       const isHeart = Math.random() < 0.45;
-      // Spawn softly around outer frame and lower portrait glow
-      const side = Math.random() < 0.6;
-      const x = side
-        ? (Math.random() < 0.5
-            ? Math.random() * Math.max(80, this.gridOffsetX + this.portraitPxW * 0.25)
-            : this.cssW - Math.random() * Math.max(80, this.gridOffsetX + this.portraitPxW * 0.25))
-        : this.gridOffsetX + Math.random() * this.portraitPxW;
+      const side: -1 | 1 = Math.random() < 0.5 ? -1 : 1;
+      const size = isHeart ? 7 + Math.random() * 8 : 9 + Math.random() * 10;
 
       this.hearts.push({
-        x,
+        x: this.randomSideX(side, size * 0.7 + 3),
         y: this.cssH * (0.48 + Math.random() * 0.44),
         vx: (Math.random() - 0.5) * 14,
         vy: -(16 + Math.random() * 22),
-        size: isHeart ? 7 + Math.random() * 8 : 9 + Math.random() * 10,
+        size,
         opacity: 0,
         hue: isHeart ? 338 + Math.random() * 18 : 35 + Math.random() * 35,
         lifespan: 2.8 + Math.random() * 2.2,
@@ -549,6 +600,7 @@ export class Renderer {
         kind: isHeart ? 'heart' : 'spark',
         char: SPARK_CHARS[Math.floor(Math.random() * SPARK_CHARS.length)],
         swayPhase: Math.random() * Math.PI * 2,
+        side,
       });
       if (this.hearts.length > 44) this.hearts.splice(0, this.hearts.length - 44);
     }
@@ -563,7 +615,11 @@ export class Renderer {
         this.hearts.splice(i, 1);
         continue;
       }
-      h.x += (h.vx + Math.sin((now / 1000) * 1.5 + h.swayPhase) * 8) * dt;
+      h.x = this.confineSideX(
+        h.x + (h.vx + Math.sin((now / 1000) * 1.5 + h.swayPhase) * 8) * dt,
+        h.side,
+        h.size * 0.7 + 3
+      );
       h.y += h.vy * dt;
       h.opacity = t < 0.16 ? t / 0.16 : t < 0.68 ? 1 : 1 - (t - 0.68) / 0.32;
     }
@@ -597,7 +653,7 @@ export class Renderer {
         this.trail.splice(i, 1);
         continue;
       }
-      p.x += p.vx * dt;
+      p.x = this.confineSideX(p.x + p.vx * dt, p.side, p.size * 0.8 + 3);
       p.y += p.vy * dt;
       const alpha = (1 - p.age / p.life) * 0.78;
       if (p.isHeart) {
@@ -622,7 +678,7 @@ export class Renderer {
       this.blinkProgress += dt / 0.22;
       if (this.blinkProgress >= 1) {
         this.blinkProgress = -1;
-        this.nextBlinkTime = now + 7500 + Math.random() * 4500;
+        this.nextBlinkTime = now + 1780;
         return 1;
       }
       return Math.abs(this.blinkProgress * 2 - 1) * 0.92 + 0.08;
@@ -648,7 +704,12 @@ export class Renderer {
     ctx.fillRect(0, 0, cw, ch);
 
     // 2. Twinkling stars & crescent moon
-    if (this.stars.length) this.drawStars(now);
+    if (this.stars.length) {
+      ctx.save();
+      this.clipSideGutters();
+      this.drawStars(now);
+      ctx.restore();
+    }
     this.drawMoon();
 
     // 3. Soft romantic rose-plum aura behind Siya
@@ -663,8 +724,11 @@ export class Renderer {
     ctx.fillRect(0, 0, cw, ch);
 
     // 4. Flying birds across the sky
+    ctx.save();
+    this.clipSideGutters();
     if (!this.reducedMotion) this.updateBirds(dt, now);
     for (const b of this.birds) this.drawBird(b);
+    ctx.restore();
 
     // 5. Corner botanical roses
     this.drawCornerRoses();
@@ -724,8 +788,11 @@ export class Renderer {
       this.spawnHearts(dt);
       this.updateHearts(dt, now);
     }
+    ctx.save();
+    this.clipSideGutters();
     for (const p of this.petals) this.drawPetal(p);
     if (ps.progress > 0.25) this.drawHearts();
     this.updateAndDrawTrail(dt);
+    ctx.restore();
   }
 }

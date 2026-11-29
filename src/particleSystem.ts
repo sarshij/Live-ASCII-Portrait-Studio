@@ -36,7 +36,7 @@ export interface ParticleSystemConfig {
   cellH: number;
 }
 
-const MAX_CASCADE_MS = 1650;
+const MAX_CASCADE_MS = 3000;
 const FALL_JITTER_MS = 220;
 const SETTLE_SPRING = 0.115;
 const SETTLE_DAMPING = 0.68;

@@ -30,8 +30,8 @@ export const EYE_SOCKETS: readonly EyeSocket[] = [
     cx: 186.0,
     cy: 185.2,
     rx: 18.2,
-    ryTop: 7.9,
-    ryBot: 7.4,
+    ryTop: 6.9,
+    ryBot: 6.4,
     irisRestX: 186.0,
     irisRestY: 185.0,
     irisR: 7.8,
@@ -41,8 +41,8 @@ export const EYE_SOCKETS: readonly EyeSocket[] = [
     cx: 276.0,
     cy: 185.8,
     rx: 18.2,
-    ryTop: 7.9,
-    ryBot: 7.4,
+    ryTop: 6.9,
+    ryBot: 6.4,
     irisRestX: 275.0,
     irisRestY: 185.6,
     irisR: 7.8,
@@ -137,9 +137,9 @@ export function sampleEyePixel(
   const cornerShadow = 0.82 + 0.18 * (1 - nx * nx * 0.8);
   const tearTint = eye.innerDir * nx > 0.7 ? 0.9 : 1.0;
 
-  let r = 244 * lidShadow * cornerShadow;
-  let g = 231 * lidShadow * cornerShadow * tearTint;
-  let b = 225 * lidShadow * cornerShadow * tearTint;
+  let r = 226 * lidShadow * cornerShadow;
+  let g = 213 * lidShadow * cornerShadow * tearTint;
+  let b = 205 * lidShadow * cornerShadow * tearTint;
   let edgeBoost = 0;
   let sparkle = 0;
   let isIris = 0;
