@@ -115,6 +115,7 @@ body {
 
 .from-name {
   color: var(--rose-light);
+  text-shadow: 0 0 18px rgba(246, 190, 203, 0.16);
 }
 
 .from-heart {

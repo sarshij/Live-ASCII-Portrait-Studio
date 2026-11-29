@@ -689,6 +689,33 @@ export class Renderer {
     return 1;
   }
 
+  private drawFormationReveal(progress: number, now: number): void {
+    if (this.reducedMotion || progress >= 0.96) return;
+
+    const ctx = this.ctx;
+    const cx = this.gridOffsetX + this.portraitPxW * 0.5;
+    const cy = this.gridOffsetY + this.portraitPxH * 0.5;
+    const gather = progress * progress * (3 - 2 * progress);
+    const orbitX = this.portraitPxW * (0.38 - gather * 0.08);
+    const orbitY = this.portraitPxH * (0.32 - gather * 0.06);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < 18; i++) {
+      const angle = now * 0.00022 * (i % 2 ? -1 : 1) + i * (Math.PI * 2 / 18);
+      const drift = 0.82 + Math.sin(now * 0.0015 + i) * 0.18;
+      const x = cx + Math.cos(angle) * orbitX * drift;
+      const y = cy + Math.sin(angle * 1.13) * orbitY * drift;
+      const pulse = 0.38 + 0.62 * (0.5 + 0.5 * Math.sin(now * 0.003 + i * 0.9));
+      ctx.globalAlpha = (1 - progress * 0.72) * pulse * 0.58;
+      ctx.fillStyle = i % 4 === 0 ? '#f3d7a3' : '#f6becb';
+      ctx.beginPath();
+      ctx.arc(x, y, 1 + pulse * 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   // ── Main Draw ─────────────────────────────────────────────────────────────
   draw(gaze: GazeState, now: number, dt: number): void {
     const portrait = this.portrait;
@@ -716,12 +743,17 @@ export class Renderer {
     const cx = this.gridOffsetX + this.portraitPxW * 0.5;
     const cy = this.gridOffsetY + this.portraitPxH * 0.46;
     const gr = Math.max(this.portraitPxW, this.portraitPxH) * 0.78;
+    const breathe = this.reducedMotion ? 1 : 0.94 + Math.sin(now * 0.00125) * 0.06;
+    const reveal = Math.max(0, Math.min(1, ps.progress * 1.35));
     const aura = ctx.createRadialGradient(cx, cy, 0, cx, cy, gr);
-    aura.addColorStop(0, 'rgba(128, 26, 76, 0.34)');
-    aura.addColorStop(0.48, 'rgba(64, 12, 54, 0.20)');
+    aura.addColorStop(0, `rgba(151, 46, 91, ${0.30 * breathe * reveal})`);
+    aura.addColorStop(0.42, `rgba(104, 30, 82, ${0.24 * breathe * reveal})`);
+    aura.addColorStop(0.72, `rgba(186, 119, 96, ${0.08 * breathe * reveal})`);
     aura.addColorStop(1, 'rgba(7, 3, 13, 0)');
     ctx.fillStyle = aura;
     ctx.fillRect(0, 0, cw, ch);
+
+    this.drawFormationReveal(ps.progress, now);
 
     // 4. Flying birds across the sky
     ctx.save();
@@ -763,6 +795,17 @@ export class Renderer {
         ctx.shadowColor = 'rgba(255, 232, 238, 0.9)';
         ctx.fillStyle = '#fff9f8';
         ctx.fillText(p.char, p.x, p.y);
+        ctx.restore();
+        continue;
+      }
+
+      if (!p.settled && (p.col + p.row * 3) % 13 === 0) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(0.82, p.alpha * 1.15);
+        ctx.shadowBlur = 7;
+        ctx.shadowColor = 'rgba(246, 190, 203, 0.72)';
+        ctx.fillStyle = (p.col + p.row) % 2 === 0 ? '#f6becb' : '#f3d7a3';
+        ctx.fillText((p.col + p.row) % 3 === 0 ? '♡' : '✦', p.x, p.y);
         ctx.restore();
         continue;
       }

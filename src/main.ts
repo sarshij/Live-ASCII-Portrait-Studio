@@ -81,7 +81,7 @@ function loop(now: number): void {
   };
   renderer.draw(gaze, now, dt);
 
-  if (!signatureShown && particleSystem && particleSystem.progress > 0.68) {
+  if (!signatureShown && particleSystem && particleSystem.progress > 0.78) {
     signatureShown = true;
     signatureEl.classList.add('visible');
     replayBtn.classList.add('visible');
