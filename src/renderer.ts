@@ -3,48 +3,86 @@ import { evaluateEyeCell, CHAR_ASPECT } from './portraitSampler';
 import type { ParticleSystem } from './particleSystem';
 import type { GazeState } from './gazeController';
 
-// ── Types ─────────────────────────────────────────────────────────────────────
-interface FloatEmber {
-  x: number; y: number; vx: number; vy: number;
-  size: number; opacity: number; char: string;
-  hue: number; lifespan: number; age: number;
+interface FloatHeart {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  opacity: number;
+  hue: number;
+  lifespan: number;
+  age: number;
+  kind: 'heart' | 'spark';
+  char: string;
+  swayPhase: number;
 }
 
-/** A single bird silhouette flying across the sky */
+interface RosePetal {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  rot: number;
+  rotSpeed: number;
+  flipPhase: number;
+  flipSpeed: number;
+  swayPhase: number;
+  hue: number;
+  light: number;
+  alpha: number;
+}
+
 interface Bird {
-  x: number;         // current X (css px)
-  y: number;         // current Y (css px), tied to baseY + oscillation
-  baseY: number;     // resting altitude
-  speed: number;     // horizontal px / s
-  dir: 1 | -1;       // +1 = right, -1 = left
-  scale: number;     // overall size multiplier
-  wingPhase: number; // current wing-flap angle (radians)
-  wingSpeed: number; // rad / s
-  oscPhase: number;  // vertical sine phase
-  opacity: number;   // 0-1
+  x: number;
+  y: number;
+  baseY: number;
+  speed: number;
+  dir: 1 | -1;
+  scale: number;
+  wingPhase: number;
+  wingSpeed: number;
+  oscPhase: number;
+  opacity: number;
 }
 
-/** A faint background star */
 interface Star {
-  x: number; y: number; r: number;
-  baseOp: number; phase: number; speed: number;
+  xNorm: number;
+  yNorm: number;
+  r: number;
+  baseOp: number;
+  phase: number;
+  speed: number;
   hue: number;
 }
 
-const EMBER_CHARS = ['✦', '✧', '♡', '·', '⋆', '˚', '•', '°'];
+interface TrailSpark {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  age: number;
+  life: number;
+  isHeart: boolean;
+  hue: number;
+}
 
-function lerp(a: number, b: number, t: number): number { return a + (b - a) * t; }
+const SPARK_CHARS = ['✦', '✧', '♡', '⋆', '˚'];
 
-// ── Renderer ──────────────────────────────────────────────────────────────────
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
 export class Renderer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private portrait: SampledPortrait | null = null;
   private particleSystem: ParticleSystem | null = null;
   private reducedMotion: boolean;
-  private fontFamily = '"Courier New", Courier, monospace';
+  private fontFamily = '"JetBrains Mono", "Cascadia Mono", "Consolas", "Courier New", monospace';
 
-  // Layout (CSS pixels, recomputed on resize)
   private gridOffsetX = 0;
   private gridOffsetY = 0;
   private cellPxW = 0;
@@ -54,12 +92,17 @@ export class Renderer {
   private cssW = 0;
   private cssH = 0;
 
-  // Romantic scene elements
-  private embers: FloatEmber[] = [];
-  private emberSpawnTimer = 0;
+  private hearts: FloatHeart[] = [];
+  private heartSpawnTimer = 0;
+  private petals: RosePetal[] = [];
   private birds: Bird[] = [];
   private stars: Star[] = [];
+  private trail: TrailSpark[] = [];
   private sceneInitDone = false;
+
+  // Natural involuntary blink state
+  private nextBlinkTime = 4200;
+  private blinkProgress = -1;
 
   constructor(canvas: HTMLCanvasElement, reducedMotion: boolean) {
     this.canvas = canvas;
@@ -69,11 +112,39 @@ export class Renderer {
     this.ctx = ctx;
   }
 
-  setPortrait(p: SampledPortrait): void { this.portrait = p; }
-  setParticleSystem(ps: ParticleSystem): void { this.particleSystem = ps; }
+  setPortrait(p: SampledPortrait): void {
+    this.portrait = p;
+  }
+
+  setParticleSystem(ps: ParticleSystem): void {
+    this.particleSystem = ps;
+  }
+
+  addCursorTrail(x: number, y: number, isTouch: boolean): void {
+    if (this.reducedMotion) return;
+    const count = isTouch ? 2 : 1;
+    for (let i = 0; i < count; i++) {
+      this.trail.push({
+        x: x + (Math.random() - 0.5) * 8,
+        y: y + (Math.random() - 0.5) * 8,
+        vx: (Math.random() - 0.5) * 18,
+        vy: -(12 + Math.random() * 20),
+        size: 5 + Math.random() * 5,
+        age: 0,
+        life: 0.65 + Math.random() * 0.45,
+        isHeart: Math.random() < 0.42,
+        hue: Math.random() < 0.65 ? 342 + Math.random() * 14 : 38 + Math.random() * 12,
+      });
+    }
+    if (this.trail.length > 48) {
+      this.trail.splice(0, this.trail.length - 48);
+    }
+  }
 
   computeLayout() {
     return {
+      canvasW: this.cssW,
+      canvasH: this.cssH,
       gridOffsetX: this.gridOffsetX,
       gridOffsetY: this.gridOffsetY,
       cellW: this.cellPxW,
@@ -90,21 +161,24 @@ export class Renderer {
   resize(devicePixelRatio: number): void {
     const container = this.canvas.parentElement ?? document.body;
     const rect = container.getBoundingClientRect();
-    const dpr = devicePixelRatio;
+    const dpr = Math.min(devicePixelRatio, 2.5);
 
-    this.canvas.width  = Math.round(rect.width  * dpr);
-    this.canvas.height = Math.round(rect.height * dpr);
-    this.canvas.style.width  = `${rect.width}px`;
+    this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
+    this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    this.canvas.style.width = `${rect.width}px`;
     this.canvas.style.height = `${rect.height}px`;
-    this.ctx.scale(dpr, dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.cssW = rect.width;
     this.cssH = rect.height;
 
-    if (!this.portrait) return;
-    this.computePortraitLayout(rect.width, rect.height);
-    if (!this.sceneInitDone) {
+    if (this.portrait) {
+      this.computePortraitLayout(rect.width, rect.height);
+    }
+
+    if (!this.sceneInitDone && rect.width > 0 && rect.height > 0) {
       this.initStars();
       this.initBirds();
+      this.initPetals();
       this.sceneInitDone = true;
     }
   }
@@ -113,35 +187,32 @@ export class Renderer {
     const { cols } = this.portrait!;
     const rows = Math.round(cols * CHAR_ASPECT);
 
-    // With CHAR_ASPECT=0.6, portrait grid pixel dimensions:
-    // pxH / pxW = (rows * cellPxH) / (cols * cellPxW) = CHAR_ASPECT * (1/CHAR_ASPECT) = 1
-    // → portrait is always square on screen.
-    const sigH   = Math.max(44, h * 0.07);   // signature strip
-    const availW = w * 0.96;
-    const availH = h * 0.96 - sigH;
-    const size   = Math.min(availW, availH);  // square portrait
+    const sigStrip = Math.max(46, Math.min(72, h * 0.085));
+    const topPad = Math.max(12, h * 0.03);
+    const availW = w * (w < 640 ? 0.94 : 0.88);
+    const availH = Math.max(140, h - sigStrip - topPad);
+    const size = Math.min(availW, availH);
 
     this.portraitPxW = size;
     this.portraitPxH = size;
-    this.cellPxW     = size / cols;
-    this.cellPxH     = size / rows;
+    this.cellPxW = size / cols;
+    this.cellPxH = size / rows;
     this.gridOffsetX = (w - size) / 2;
-    this.gridOffsetY = (h - size - sigH) / 2;
+    this.gridOffsetY = topPad + (availH - size) / 2;
   }
 
-  // ── Stars ──────────────────────────────────────────────────────────────────
+  // ── Stars & Crescent Moon ─────────────────────────────────────────────────
   private initStars(): void {
     this.stars = [];
-    const count = 55;
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < 65; i++) {
       this.stars.push({
-        x: Math.random() * this.cssW,
-        y: Math.random() * this.cssH,
-        r: 0.5 + Math.random() * 1.1,
-        baseOp: 0.12 + Math.random() * 0.28,
+        xNorm: Math.random(),
+        yNorm: Math.random() * 0.92,
+        r: 0.6 + Math.random() * 1.2,
+        baseOp: 0.16 + Math.random() * 0.36,
         phase: Math.random() * Math.PI * 2,
-        speed: 0.3 + Math.random() * 0.7,
-        hue: Math.random() < 0.5 ? 340 + Math.random() * 30 : 42 + Math.random() * 20,
+        speed: 0.5 + Math.random() * 0.9,
+        hue: Math.random() < 0.55 ? 340 + Math.random() * 25 : 40 + Math.random() * 18,
       });
     }
   }
@@ -149,218 +220,477 @@ export class Renderer {
   private drawStars(now: number): void {
     const ctx = this.ctx;
     for (const s of this.stars) {
-      const op = s.baseOp * (0.55 + 0.45 * Math.sin(now / 1000 * s.speed + s.phase));
+      const tw = this.reducedMotion ? 0.7 : 0.45 + 0.55 * Math.sin((now / 1000) * s.speed + s.phase);
       ctx.save();
-      ctx.globalAlpha = op;
-      ctx.fillStyle = `hsl(${s.hue},70%,78%)`;
+      ctx.globalAlpha = s.baseOp * tw;
+      ctx.fillStyle = `hsl(${s.hue}, 78%, 82%)`;
       ctx.beginPath();
-      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.arc(s.xNorm * this.cssW, s.yNorm * this.cssH, s.r, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
   }
 
-  // ── Birds ──────────────────────────────────────────────────────────────────
+  private drawMoon(): void {
+    const ctx = this.ctx;
+    const isNarrow = this.cssW < 640;
+    const mx = isNarrow ? this.cssW * 0.15 : Math.max(68, this.gridOffsetX * 0.46);
+    const my = isNarrow ? Math.max(44, this.cssH * 0.085) : this.cssH * 0.14;
+    const mr = isNarrow ? 15 : Math.min(26, this.cssW * 0.022);
+
+    ctx.save();
+    // Soft moon halo
+    const halo = ctx.createRadialGradient(mx, my, mr * 0.3, mx, my, mr * 4.2);
+    halo.addColorStop(0, 'rgba(255, 224, 186, 0.22)');
+    halo.addColorStop(0.5, 'rgba(235, 115, 139, 0.07)');
+    halo.addColorStop(1, 'rgba(7, 3, 13, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(mx, my, mr * 4.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crescent shape via offscreen-free clipping/evenodd or destination-out layer?
+    // Safe single-path crescent using two intersecting arcs:
+    ctx.fillStyle = 'rgba(252, 232, 206, 0.78)';
+    ctx.beginPath();
+    ctx.arc(mx, my, mr, -Math.PI * 0.38, Math.PI * 0.88, false);
+    ctx.arc(mx + mr * 0.42, my - mr * 0.22, mr * 0.84, Math.PI * 0.72, -Math.PI * 0.45, true);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ── Flying Birds ──────────────────────────────────────────────────────────
   private initBirds(): void {
     this.birds = [];
-    const count = 7;
-    for (let i = 0; i < count; i++) {
-      this.birds.push(this.makeBird(i));
+    for (let i = 0; i < 8; i++) {
+      this.birds.push(this.makeBird(i, true));
     }
   }
 
-  private makeBird(i: number): Bird {
-    const dir = (Math.random() < 0.5 ? 1 : -1) as 1 | -1;
-    const h   = this.cssH;
-    const w   = this.cssW;
-    // Birds fly in the sky region — top 28 % of screen
-    const baseY = h * (0.04 + (i / 7) * 0.22);
+  private makeBird(i: number, spreadInitial = false): Bird {
+    const dir = (i % 2 === 0 ? 1 : -1) as 1 | -1;
+    const baseY = this.cssH * (0.05 + (i / 8) * 0.24);
+    const x = spreadInitial
+      ? Math.random() * this.cssW
+      : dir === 1
+      ? -45
+      : this.cssW + 45;
     return {
-      x:         dir === 1 ? -40 : w + 40,
-      y:         baseY,
+      x,
+      y: baseY,
       baseY,
-      speed:     22 + Math.random() * 28,       // px/s
+      speed: 24 + Math.random() * 28,
       dir,
-      scale:     0.55 + Math.random() * 0.7,
+      scale: 0.65 + Math.random() * 0.65,
       wingPhase: Math.random() * Math.PI * 2,
-      wingSpeed: 2.8 + Math.random() * 2.0,     // rad/s
-      oscPhase:  Math.random() * Math.PI * 2,
-      opacity:   0.18 + Math.random() * 0.22,   // very subtle
+      wingSpeed: 3.2 + Math.random() * 2.2,
+      oscPhase: Math.random() * Math.PI * 2,
+      opacity: 0.26 + Math.random() * 0.26,
     };
   }
 
   private updateBirds(dt: number, now: number): void {
-    const w = this.cssW;
     for (let i = 0; i < this.birds.length; i++) {
       const b = this.birds[i];
-      b.x          += b.dir * b.speed * dt;
-      b.wingPhase  += b.wingSpeed * dt;
-      b.y           = b.baseY + Math.sin(now / 1000 * 0.6 + b.oscPhase) * 4;
-
-      // Reset when off-screen
-      if ((b.dir === 1 && b.x > w + 60) || (b.dir === -1 && b.x < -60)) {
-        this.birds[i] = this.makeBird(i);
+      b.x += b.dir * b.speed * dt;
+      b.wingPhase += b.wingSpeed * dt;
+      b.y = b.baseY + Math.sin((now / 1000) * 0.85 + b.oscPhase) * 6;
+      if ((b.dir === 1 && b.x > this.cssW + 60) || (b.dir === -1 && b.x < -60)) {
+        this.birds[i] = this.makeBird(i, false);
       }
     }
   }
 
   private drawBird(b: Bird): void {
     const ctx = this.ctx;
-    const s   = b.scale;
-    // Wing flap: wingAngle oscillates ±1, controlling curve height
-    const wa  = Math.sin(b.wingPhase);         // -1..1
-    const w   = s * 11;                         // half wingspan
-    const dip = s * 5 * wa;                     // wing tip vertical displacement
+    const s = b.scale;
+    const flap = Math.sin(b.wingPhase);
+    const span = s * 13;
+    const lift = s * 6.5 * flap;
 
     ctx.save();
     ctx.globalAlpha = b.opacity;
     ctx.translate(b.x, b.y);
-    if (b.dir === -1) ctx.scale(-1, 1);        // flip for left-flyers
+    if (b.dir === -1) ctx.scale(-1, 1);
 
-    ctx.strokeStyle = 'rgba(210,175,190,1)';
-    ctx.lineWidth   = s * 1.3;
-    ctx.lineCap     = 'round';
+    ctx.strokeStyle = 'rgba(246, 198, 214, 0.92)';
+    ctx.lineWidth = s * 1.45;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    // Left wing (body → tip)
     ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(-w * 0.45, -dip * 0.6, -w, -dip + s * 1.8);
-    // Right wing
+    ctx.quadraticCurveTo(-span * 0.45, -lift * 0.85 - s * 2, -span, -lift);
     ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo( w * 0.45, -dip * 0.6,  w, -dip + s * 1.8);
+    ctx.quadraticCurveTo(span * 0.45, -lift * 0.85 - s * 2, span, -lift);
     ctx.stroke();
     ctx.restore();
   }
 
-  // ── Embers ─────────────────────────────────────────────────────────────────
-  private spawnEmbers(dt: number): void {
-    if (this.reducedMotion) return;
-    this.emberSpawnTimer += dt;
-    if (this.emberSpawnTimer > 1 / 0.22) {
-      this.emberSpawnTimer = 0;
-      this.embers.push({
-        x:        this.gridOffsetX + Math.random() * this.portraitPxW,
-        y:        this.gridOffsetY + this.portraitPxH * (0.22 + Math.random() * 0.65),
-        vx:       (Math.random() - 0.5) * 15,
-        vy:       -(10 + Math.random() * 22),
-        size:     9 + Math.random() * 13,
-        opacity:  0,
-        char:     EMBER_CHARS[Math.floor(Math.random() * EMBER_CHARS.length)],
-        hue:      320 + Math.random() * 60,
-        lifespan: 2.2 + Math.random() * 2.0,
-        age:      0,
-      });
-      if (this.embers.length > 45) this.embers.splice(0, this.embers.length - 45);
+  // ── Drifting Velvet Rose Petals ───────────────────────────────────────────
+  private initPetals(): void {
+    this.petals = [];
+    const count = this.cssW < 640 ? 12 : 18;
+    for (let i = 0; i < count; i++) {
+      this.petals.push(this.makePetal(true));
     }
   }
 
-  private updateEmbers(dt: number): void {
-    for (let i = this.embers.length - 1; i >= 0; i--) {
-      const e = this.embers[i];
-      e.age += dt;
-      const t = e.age / e.lifespan;
-      if (t >= 1) { this.embers.splice(i, 1); continue; }
-      e.x += e.vx * dt; e.y += e.vy * dt;
-      e.vy += 2.6 * dt; e.vx *= 0.980;
-      e.opacity = t < 0.14 ? t / 0.14 : t < 0.72 ? 1 : 1 - (t - 0.72) / 0.28;
+  private makePetal(randomY = false): RosePetal {
+    return {
+      x: Math.random() * this.cssW,
+      y: randomY ? Math.random() * this.cssH : -24 - Math.random() * 40,
+      vx: -8 + Math.random() * 20,
+      vy: 16 + Math.random() * 20,
+      size: 6 + Math.random() * 7,
+      rot: Math.random() * Math.PI * 2,
+      rotSpeed: (Math.random() - 0.5) * 1.3,
+      flipPhase: Math.random() * Math.PI * 2,
+      flipSpeed: 1.4 + Math.random() * 1.6,
+      swayPhase: Math.random() * Math.PI * 2,
+      hue: 338 + Math.random() * 18,
+      light: 44 + Math.random() * 22,
+      alpha: 0.28 + Math.random() * 0.34,
+    };
+  }
+
+  private updatePetals(dt: number, now: number): void {
+    for (let i = 0; i < this.petals.length; i++) {
+      const p = this.petals[i];
+      p.x += (p.vx + Math.sin((now / 1000) * 1.1 + p.swayPhase) * 14) * dt;
+      p.y += p.vy * dt;
+      p.rot += p.rotSpeed * dt;
+      p.flipPhase += p.flipSpeed * dt;
+
+      if (p.y > this.cssH + 30 || p.x < -40 || p.x > this.cssW + 40) {
+        this.petals[i] = this.makePetal(false);
+      }
     }
   }
 
-  private drawEmbers(): void {
+  private drawPetal(p: RosePetal): void {
     const ctx = this.ctx;
-    for (const e of this.embers) {
+    const flipY = 0.38 + 0.62 * Math.abs(Math.cos(p.flipPhase));
+    ctx.save();
+    ctx.globalAlpha = p.alpha;
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rot);
+    ctx.scale(1, flipY);
+
+    const s = p.size;
+    const grad = ctx.createRadialGradient(-s * 0.2, -s * 0.2, 0, 0, 0, s);
+    grad.addColorStop(0, `hsl(${p.hue}, 82%, ${Math.min(82, p.light + 18)}%)`);
+    grad.addColorStop(1, `hsl(${p.hue - 6}, 76%, ${Math.max(24, p.light - 14)}%)`);
+    ctx.fillStyle = grad;
+
+    ctx.beginPath();
+    ctx.moveTo(0, -s * 0.85);
+    ctx.bezierCurveTo(s * 0.9, -s * 0.7, s * 0.95, s * 0.4, 0, s * 0.9);
+    ctx.bezierCurveTo(-s * 0.95, s * 0.4, -s * 0.9, -s * 0.7, 0, -s * 0.85);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ── Botanical Corner Roses ────────────────────────────────────────────────
+  private drawRoseBlossom(cx: number, cy: number, radius: number, alpha: number, mirror = 1): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(mirror, 1);
+    ctx.globalAlpha = alpha;
+
+    // Gentle curved stem & leaves
+    ctx.strokeStyle = 'rgba(92, 132, 98, 0.72)';
+    ctx.lineWidth = Math.max(1.5, radius * 0.08);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, radius * 0.3);
+    ctx.quadraticCurveTo(radius * 0.3, radius * 1.4, radius * 0.1, radius * 2.5);
+    ctx.stroke();
+
+    // Two leaves
+    ctx.fillStyle = 'rgba(78, 118, 86, 0.68)';
+    for (const [lx, ly, ang] of [
+      [radius * 0.18, radius * 1.35, 0.55],
+      [-radius * 0.05, radius * 1.75, -0.75],
+    ]) {
       ctx.save();
-      ctx.globalAlpha = e.opacity * 0.68;
-      ctx.font = `${e.size}px serif`;
-      ctx.fillStyle = `hsl(${e.hue},88%,74%)`;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(e.char, e.x, e.y);
+      ctx.translate(lx, ly);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(radius * 0.55, -radius * 0.35, radius * 0.95, 0);
+      ctx.quadraticCurveTo(radius * 0.55, radius * 0.35, 0, 0);
+      ctx.fill();
       ctx.restore();
     }
+
+    // Layered spiral rose petals (outer -> inner)
+    const layers = [
+      { count: 6, dist: radius * 0.52, size: radius * 0.55, col: 'rgba(138, 28, 62, 0.78)' },
+      { count: 5, dist: radius * 0.34, size: radius * 0.42, col: 'rgba(186, 52, 86, 0.84)' },
+      { count: 4, dist: radius * 0.18, size: radius * 0.28, col: 'rgba(228, 96, 126, 0.9)' },
+    ];
+    for (let l = 0; l < layers.length; l++) {
+      const layer = layers[l];
+      for (let i = 0; i < layer.count; i++) {
+        const a = (i / layer.count) * Math.PI * 2 + l * 0.52;
+        ctx.save();
+        ctx.rotate(a);
+        ctx.translate(0, -layer.dist);
+        ctx.fillStyle = layer.col;
+        ctx.beginPath();
+        ctx.arc(0, 0, layer.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Rose heart highlight
+    ctx.fillStyle = 'rgba(246, 166, 186, 0.9)';
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
-  // ── Main draw ──────────────────────────────────────────────────────────────
+  private drawCornerRoses(): void {
+    if (this.cssW < 340) return;
+    const sideSpace = this.gridOffsetX;
+    // On wide laptops/desktops draw lush framing corner roses; on phones draw delicate small buds tucked in bottom corners
+    const radius = sideSpace > 90 ? Math.min(44, sideSpace * 0.28) : Math.min(20, this.cssW * 0.055);
+    const alpha = sideSpace > 90 ? 0.52 : 0.3;
+    const y = this.cssH - radius * 1.55;
+    const xPad = radius * 1.25;
+
+    this.drawRoseBlossom(xPad, y, radius, alpha, 1);
+    this.drawRoseBlossom(this.cssW - xPad, y, radius, alpha, -1);
+
+    if (sideSpace > 120) {
+      this.drawRoseBlossom(xPad + radius * 1.75, y + radius * 0.55, radius * 0.68, alpha * 0.85, -1);
+      this.drawRoseBlossom(this.cssW - xPad - radius * 1.75, y + radius * 0.55, radius * 0.68, alpha * 0.85, 1);
+    }
+  }
+
+  // ── Floating Hearts & Stardust ────────────────────────────────────────────
+  private drawMiniHeart(x: number, y: number, size: number, color: string, alpha: number): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    ctx.fillStyle = color;
+    const s = size * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(0, s * 0.85);
+    ctx.bezierCurveTo(-s * 1.35, -s * 0.1, -s * 1.1, -s * 1.25, 0, -s * 0.42);
+    ctx.bezierCurveTo(s * 1.1, -s * 1.25, s * 1.35, -s * 0.1, 0, s * 0.85);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private spawnHearts(dt: number): void {
+    if (this.reducedMotion) return;
+    this.heartSpawnTimer += dt;
+    if (this.heartSpawnTimer > 0.35) {
+      this.heartSpawnTimer = 0;
+      const isHeart = Math.random() < 0.45;
+      // Spawn softly around outer frame and lower portrait glow
+      const side = Math.random() < 0.6;
+      const x = side
+        ? (Math.random() < 0.5
+            ? Math.random() * Math.max(80, this.gridOffsetX + this.portraitPxW * 0.25)
+            : this.cssW - Math.random() * Math.max(80, this.gridOffsetX + this.portraitPxW * 0.25))
+        : this.gridOffsetX + Math.random() * this.portraitPxW;
+
+      this.hearts.push({
+        x,
+        y: this.cssH * (0.48 + Math.random() * 0.44),
+        vx: (Math.random() - 0.5) * 14,
+        vy: -(16 + Math.random() * 22),
+        size: isHeart ? 7 + Math.random() * 8 : 9 + Math.random() * 10,
+        opacity: 0,
+        hue: isHeart ? 338 + Math.random() * 18 : 35 + Math.random() * 35,
+        lifespan: 2.8 + Math.random() * 2.2,
+        age: 0,
+        kind: isHeart ? 'heart' : 'spark',
+        char: SPARK_CHARS[Math.floor(Math.random() * SPARK_CHARS.length)],
+        swayPhase: Math.random() * Math.PI * 2,
+      });
+      if (this.hearts.length > 44) this.hearts.splice(0, this.hearts.length - 44);
+    }
+  }
+
+  private updateHearts(dt: number, now: number): void {
+    for (let i = this.hearts.length - 1; i >= 0; i--) {
+      const h = this.hearts[i];
+      h.age += dt;
+      const t = h.age / h.lifespan;
+      if (t >= 1) {
+        this.hearts.splice(i, 1);
+        continue;
+      }
+      h.x += (h.vx + Math.sin((now / 1000) * 1.5 + h.swayPhase) * 8) * dt;
+      h.y += h.vy * dt;
+      h.opacity = t < 0.16 ? t / 0.16 : t < 0.68 ? 1 : 1 - (t - 0.68) / 0.32;
+    }
+  }
+
+  private drawHearts(): void {
+    const ctx = this.ctx;
+    for (const h of this.hearts) {
+      if (h.kind === 'heart') {
+        this.drawMiniHeart(h.x, h.y, h.size, `hsl(${h.hue}, 86%, 72%)`, h.opacity * 0.68);
+      } else {
+        ctx.save();
+        ctx.globalAlpha = h.opacity * 0.62;
+        ctx.font = `${h.size}px serif`;
+        ctx.fillStyle = `hsl(${h.hue}, 90%, 78%)`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(h.char, h.x, h.y);
+        ctx.restore();
+      }
+    }
+  }
+
+  // ── Cursor / Touch Trail ──────────────────────────────────────────────────
+  private updateAndDrawTrail(dt: number): void {
+    const ctx = this.ctx;
+    for (let i = this.trail.length - 1; i >= 0; i--) {
+      const p = this.trail[i];
+      p.age += dt;
+      if (p.age >= p.life) {
+        this.trail.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      const alpha = (1 - p.age / p.life) * 0.78;
+      if (p.isHeart) {
+        this.drawMiniHeart(p.x, p.y, p.size, `hsl(${p.hue}, 88%, 76%)`, alpha);
+      } else {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = `hsl(${p.hue}, 90%, 82%)`;
+        ctx.font = `${p.size * 1.3}px serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('✦', p.x, p.y);
+        ctx.restore();
+      }
+    }
+  }
+
+  // ── Natural Blink ─────────────────────────────────────────────────────────
+  private computeBlinkOpen(now: number, dt: number): number {
+    if (this.reducedMotion) return 1;
+    if (this.blinkProgress >= 0) {
+      this.blinkProgress += dt / 0.18;
+      if (this.blinkProgress >= 1) {
+        this.blinkProgress = -1;
+        this.nextBlinkTime = now + 3800 + Math.random() * 2800;
+        return 1;
+      }
+      return Math.abs(this.blinkProgress * 2 - 1) * 0.92 + 0.08;
+    }
+    if (now >= this.nextBlinkTime) {
+      this.blinkProgress = 0;
+    }
+    return 1;
+  }
+
+  // ── Main Draw ─────────────────────────────────────────────────────────────
   draw(gaze: GazeState, now: number, dt: number): void {
     const portrait = this.portrait;
     const ps = this.particleSystem;
     if (!portrait || !ps) return;
 
     const ctx = this.ctx;
-    const cw = this.cssW, ch = this.cssH;
+    const cw = this.cssW;
+    const ch = this.cssH;
 
-    // ── 1. Deep velvet background ───────────────────────────────────────────
-    ctx.fillStyle = '#080410';
+    // 1. Deep velvet night canvas
+    ctx.fillStyle = '#07030d';
     ctx.fillRect(0, 0, cw, ch);
 
-    // ── 2. Stars ────────────────────────────────────────────────────────────
+    // 2. Twinkling stars & crescent moon
     if (this.stars.length) this.drawStars(now);
+    this.drawMoon();
 
-    // ── 3. Soft radial aura around portrait ────────────────────────────────
-    const cx  = this.gridOffsetX + this.portraitPxW * 0.5;
-    const cy2 = this.gridOffsetY + this.portraitPxH * 0.46;
-    const gr  = Math.max(this.portraitPxW, this.portraitPxH) * 0.72;
-    const aura = ctx.createRadialGradient(cx, cy2, 0, cx, cy2, gr);
-    aura.addColorStop(0,    'rgba(110,20,70,0.44)');
-    aura.addColorStop(0.42, 'rgba(55,8,50,0.28)');
-    aura.addColorStop(1,    'rgba(8,4,16,0)');
+    // 3. Soft romantic rose-plum aura behind Siya
+    const cx = this.gridOffsetX + this.portraitPxW * 0.5;
+    const cy = this.gridOffsetY + this.portraitPxH * 0.46;
+    const gr = Math.max(this.portraitPxW, this.portraitPxH) * 0.78;
+    const aura = ctx.createRadialGradient(cx, cy, 0, cx, cy, gr);
+    aura.addColorStop(0, 'rgba(128, 26, 76, 0.34)');
+    aura.addColorStop(0.48, 'rgba(64, 12, 54, 0.20)');
+    aura.addColorStop(1, 'rgba(7, 3, 13, 0)');
     ctx.fillStyle = aura;
     ctx.fillRect(0, 0, cw, ch);
 
-    // ── 4. Birds (behind portrait) ──────────────────────────────────────────
+    // 4. Flying birds across the sky
     if (!this.reducedMotion) this.updateBirds(dt, now);
     for (const b of this.birds) this.drawBird(b);
 
-    // ── 5. Update eye cells from gaze ──────────────────────────────────────
-    if (ps.progress > 0.04) {
+    // 5. Corner botanical roses
+    this.drawCornerRoses();
+
+    // 6. Dynamic eye evaluation (8-direction tracking + natural blink)
+    const blinkOpen = this.computeBlinkOpen(now, dt);
+    if (ps.progress > 0.05) {
       for (const cell of portrait.cells) {
         if (cell.eyeIndex < 0) continue;
-        const dyn = evaluateEyeCell(cell, gaze.x, gaze.y, 1.0);
-        ps.updateEyeCell(cell.col, cell.row, dyn.r, dyn.g, dyn.b, dyn.char);
+        const dyn = evaluateEyeCell(cell, gaze.x, gaze.y, blinkOpen);
+        ps.updateEyeCell(cell.col, cell.row, dyn.r, dyn.g, dyn.b, dyn.char, dyn.isSparkle);
       }
     }
 
-    // ── 6. Portrait characters ──────────────────────────────────────────────
-    const particles = ps.getVisibleParticles(cw, ch);
-    // fontSize = cellPxH gives perfect char/cell alignment (see CHAR_ASPECT notes)
-    const fontSize = Math.max(5, Math.round(this.cellPxH));
-    ctx.font = `${fontSize}px ${this.fontFamily}`;
+    // 7. Portrait particles
+    const particles = ps.getParticles();
+    const fontSize = Math.max(4.5, this.cellPxH * 1.03);
+    ctx.font = `600 ${fontSize.toFixed(1)}px ${this.fontFamily}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
     for (const p of particles) {
-      if (p.alpha < 0.01) continue;
+      if (!p.alive || p.alpha < 0.01) continue;
+      if (p.x < -20 || p.x > cw + 20 || p.y < -20 || p.y > ch + 20) continue;
 
-      // In-flight particles glow rose-gold; settled = pure photo color
-      const sg = p.settled ? 0 : Math.pow(1 - p.settleFraction, 3.0) * 0.46;
+      const sg = p.settled ? 0 : Math.pow(1 - p.settleFraction, 2.8) * 0.55;
       ctx.globalAlpha = Math.min(1, p.alpha);
 
-      if (p.isEye && p.settled) {
-        // Eye cells: subtle warm glow for depth
+      if (p.isEyeSparkle && p.settled) {
         ctx.save();
-        ctx.shadowBlur  = 7;
-        ctx.shadowColor = `rgb(${p.r},${(p.g * 0.44) | 0},${(p.b * 0.36) | 0})`;
-        ctx.fillStyle   = `rgb(${p.r},${p.g},${p.b})`;
+        ctx.shadowBlur = 9;
+        ctx.shadowColor = 'rgba(255, 232, 238, 0.9)';
+        ctx.fillStyle = '#fff9f8';
         ctx.fillText(p.char, p.x, p.y);
         ctx.restore();
         continue;
       }
 
-      let fr = p.r, fg = p.g, fb = p.b;
-      if (sg > 0.04) {
-        fr = lerp(p.r, 255, sg * 0.44) | 0;
-        fg = lerp(p.g, 158, sg * 0.26) | 0;
-        fb = lerp(p.b, 182, sg * 0.26) | 0;
+      let fr = p.r;
+      let fg = p.g;
+      let fb = p.b;
+      if (sg > 0.03) {
+        fr = lerp(p.r, 255, sg * 0.45) | 0;
+        fg = lerp(p.g, 165, sg * 0.3) | 0;
+        fb = lerp(p.b, 192, sg * 0.3) | 0;
       }
-      ctx.fillStyle = `rgb(${fr},${fg},${fb})`;
+
+      ctx.fillStyle = `rgb(${fr | 0},${fg | 0},${fb | 0})`;
       ctx.fillText(p.char, p.x, p.y);
     }
 
     ctx.globalAlpha = 1;
 
-    // ── 7. Embers + stardust ────────────────────────────────────────────────
+    // 8. Drifting rose petals, floating hearts & cursor sparkle trail
     if (!this.reducedMotion) {
-      this.spawnEmbers(dt);
-      this.updateEmbers(dt);
+      this.updatePetals(dt, now);
+      this.spawnHearts(dt);
+      this.updateHearts(dt, now);
     }
-    if (ps.progress > 0.32) this.drawEmbers();
+    for (const p of this.petals) this.drawPetal(p);
+    if (ps.progress > 0.25) this.drawHearts();
+    this.updateAndDrawTrail(dt);
   }
 }

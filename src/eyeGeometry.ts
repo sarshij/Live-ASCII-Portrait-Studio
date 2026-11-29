@@ -22,45 +22,43 @@ export interface EyeSocket {
 export const SOURCE_SIZE = 460;
 
 /**
- * Exact anatomical coordinates measured from she.jpg (460x460).
- * Left eye = viewer's left; Right eye = viewer's right.
+ * Anatomical eye socket coordinates calibrated from she.jpg (460x460),
+ * tuned for crisp sclera-iris contrast and unmistakable 8-direction gaze motion.
  */
 export const EYE_SOCKETS: readonly EyeSocket[] = [
   {
     cx: 186.0,
     cy: 185.2,
-    rx: 17.2,
-    ryTop: 6.7,
-    ryBot: 6.2,
+    rx: 18.2,
+    ryTop: 7.9,
+    ryBot: 7.4,
     irisRestX: 186.0,
     irisRestY: 185.0,
-    irisR: 8.5,
+    irisR: 7.8,
     innerDir: 1,
   },
   {
     cx: 276.0,
     cy: 185.8,
-    rx: 17.2,
-    ryTop: 6.7,
-    ryBot: 6.3,
+    rx: 18.2,
+    ryTop: 7.9,
+    ryBot: 7.4,
     irisRestX: 275.0,
     irisRestY: 185.6,
-    irisR: 8.5,
+    irisR: 7.8,
     innerDir: -1,
   },
 ];
 
 export interface EyeSample {
-  /** 0 = outside eye opening, 1 = fully inside open eye */
   alpha: number;
   r: number;
   g: number;
   b: number;
   lum: number;
-  /** Extra edge emphasis for crisp pupil/iris/lid contours */
   edgeBoost: number;
-  /** Highlight intensity for specular catchlight */
   sparkle: number;
+  isIris: number;
 }
 
 function clamp01(v: number): number {
@@ -73,8 +71,10 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 /**
- * Evaluates a single sub-pixel (ix, iy) inside 460x460 image space
- * for dynamic gaze-shifted iris, pupil, sclera, catchlight, and blink state.
+ * Evaluates a single sub-pixel (ix, iy) in 460x460 space with:
+ * - Natural eyelid follow when looking up/down
+ * - Smooth blinking
+ * - Wide 8-directional iris, pupil, and catchlight displacement
  */
 export function sampleEyePixel(
   eye: EyeSocket,
@@ -85,45 +85,45 @@ export function sampleEyePixel(
   blinkOpen: number
 ): EyeSample | null {
   const nx = (ix - eye.cx) / eye.rx;
-  if (Math.abs(nx) >= 1.04) return null;
+  if (Math.abs(nx) >= 1.05) return null;
 
-  // Almond palpebral fissure envelope
-  const horizProfile = Math.pow(Math.max(0, 1 - nx * nx), 0.72);
+  const horizProfile = Math.pow(Math.max(0, 1 - nx * nx), 0.68);
   const openScale = Math.max(0.05, blinkOpen);
-  const topY = eye.cy - eye.ryTop * horizProfile * openScale;
-  const botY = eye.cy + eye.ryBot * horizProfile * (0.28 + 0.72 * openScale);
 
-  // Quick vertical reject (with slight margin for upper lash rim)
-  if (iy < topY - 2.2 || iy > botY + 1.4) return null;
+  // Real eyelids subtly follow vertical gaze (lift slightly when looking up, drop when looking down)
+  const lidShift = gazeY * 1.45 * horizProfile;
+  const topY = eye.cy - eye.ryTop * horizProfile * openScale + lidShift * (gazeY < 0 ? 1.1 : 0.75);
+  const botY = eye.cy + eye.ryBot * horizProfile * (0.24 + 0.76 * openScale) + lidShift * 0.45;
 
-  // Eyelid closure band when blinking
+  if (iy < topY - 2.3 || iy > botY + 1.5) return null;
+
   const innerMask =
-    smoothstep(topY - 0.3, topY + 1.3, iy) *
-    (1 - smoothstep(botY - 1.1, botY + 0.4, iy));
+    smoothstep(topY - 0.35, topY + 1.15, iy) *
+    (1 - smoothstep(botY - 1.0, botY + 0.4, iy));
 
   if (innerMask <= 0.01) {
-    // Upper lash / lid fold during blink
     const lashLineDist = Math.abs(iy - topY);
     if (lashLineDist < 1.8 && Math.abs(nx) < 0.98) {
-      const lashAlpha = (1 - lashLineDist / 1.8) * (1 - blinkOpen * 0.82);
+      const lashAlpha = (1 - lashLineDist / 1.8) * (1 - blinkOpen * 0.72);
       if (lashAlpha > 0.04) {
         return {
-          alpha: lashAlpha * 0.85,
-          r: 42,
-          g: 25,
-          b: 22,
-          lum: 30,
-          edgeBoost: 0.45,
+          alpha: lashAlpha * 0.9,
+          r: 48,
+          g: 26,
+          b: 24,
+          lum: 32,
+          edgeBoost: 0.6,
           sparkle: 0,
+          isIris: 0,
         };
       }
     }
     return null;
   }
 
-  // Shift iris center inside socket based on normalized gaze [-1, 1]
-  const shiftX = gazeX * 5.8;
-  const shiftY = gazeY * 3.1;
+  // Wide, unmistakable iris travel in all 8 directions
+  const shiftX = gazeX * 7.8;
+  const shiftY = gazeY * 4.8;
   const curIrisX = eye.irisRestX + shiftX;
   const curIrisY = eye.irisRestY + shiftY;
 
@@ -131,72 +131,73 @@ export function sampleEyePixel(
   const dy = iy - curIrisY;
   const dist = Math.hypot(dx, dy);
 
-  // Sclera base: warm natural ivory with spherical eyelid & corner shading
+  // Sclera: luminous warm porcelain ivory so iris movement reads clearly
   const upperLidDist = Math.max(0, iy - topY);
-  const lidShadow = 0.68 + 0.32 * smoothstep(0, 3.6, upperLidDist);
-  const cornerShadow = 0.76 + 0.24 * (1 - nx * nx * 0.85);
-  const tearTint = eye.innerDir * nx > 0.68 ? 0.88 : 1.0;
+  const lidShadow = 0.8 + 0.2 * smoothstep(0, 3.0, upperLidDist);
+  const cornerShadow = 0.82 + 0.18 * (1 - nx * nx * 0.8);
+  const tearTint = eye.innerDir * nx > 0.7 ? 0.9 : 1.0;
 
-  let r = 232 * lidShadow * cornerShadow;
-  let g = 216 * lidShadow * cornerShadow * tearTint;
-  let b = 210 * lidShadow * cornerShadow * tearTint;
+  let r = 244 * lidShadow * cornerShadow;
+  let g = 231 * lidShadow * cornerShadow * tearTint;
+  let b = 225 * lidShadow * cornerShadow * tearTint;
   let edgeBoost = 0;
   let sparkle = 0;
+  let isIris = 0;
 
-  // Iris & pupil rendering with anti-aliased limbal ring
-  if (dist < eye.irisR + 1.2) {
-    const irisBlend = 1 - smoothstep(eye.irisR - 1.1, eye.irisR + 0.9, dist);
+  if (dist < eye.irisR + 1.1) {
+    const irisBlend = 1 - smoothstep(eye.irisR - 1.0, eye.irisR + 0.9, dist);
     const radial = clamp01(dist / eye.irisR);
+    isIris = irisBlend;
 
-    // Subtle radial iris texture
     const angle = Math.atan2(dy, dx);
     const fiber = 0.5 + 0.5 * Math.sin(angle * 16 + radial * 7);
 
-    // Warm deep espresso-amber iris colors matching Siya's eyes
-    let ir = 52 + fiber * 18 * (1 - radial * 0.5);
-    let ig = 27 + fiber * 10 * (1 - radial * 0.5);
-    let ib = 19 + fiber * 6 * (1 - radial * 0.5);
+    // Rich espresso-chestnut iris
+    let ir = 64 + fiber * 24 * (1 - radial * 0.45);
+    let ig = 34 + fiber * 14 * (1 - radial * 0.45);
+    let ib = 22 + fiber * 8 * (1 - radial * 0.45);
 
-    // Outer dark limbal ring
-    const limbal = smoothstep(0.72, 0.98, radial);
-    ir *= 1 - limbal * 0.55;
-    ig *= 1 - limbal * 0.55;
-    ib *= 1 - limbal * 0.55;
+    // Dark limbal outline
+    const limbal = smoothstep(0.68, 0.98, radial);
+    ir *= 1 - limbal * 0.62;
+    ig *= 1 - limbal * 0.62;
+    ib *= 1 - limbal * 0.62;
 
-    // Pupil core
-    const pupilMask = 1 - smoothstep(eye.irisR * 0.36, eye.irisR * 0.5, dist);
+    // Deep dark pupil center
+    const pupilMask = 1 - smoothstep(eye.irisR * 0.36, eye.irisR * 0.52, dist);
     ir = ir * (1 - pupilMask) + 12 * pupilMask;
-    ig = ig * (1 - pupilMask) + 8 * pupilMask;
+    ig = ig * (1 - pupilMask) + 7 * pupilMask;
     ib = ib * (1 - pupilMask) + 10 * pupilMask;
 
-    // Specular catchlight (follows iris slightly + glints upper-left)
-    const glint1 = Math.hypot(dx + 2.3, dy + 2.1);
-    const glint2 = Math.hypot(dx - 2.6, dy - 1.8);
+    // Crisp catchlight that leans subtly toward gaze direction
+    const glintX = dx + 2.0 - gazeX * 0.7;
+    const glintY = dy + 2.0 - gazeY * 0.7;
+    const glint1 = Math.hypot(glintX, glintY);
+    const glint2 = Math.hypot(dx - 2.3, dy - 1.7);
     const catchlight =
-      Math.max(0, 1 - glint1 / 2.2) * 0.95 +
-      Math.max(0, 1 - glint2 / 1.4) * 0.42;
+      Math.max(0, 1 - glint1 / 2.25) * 1.0 +
+      Math.max(0, 1 - glint2 / 1.35) * 0.45;
 
-    if (catchlight > 0.02) {
+    if (catchlight > 0.03) {
       const c = clamp01(catchlight);
       ir = ir * (1 - c) + 255 * c;
-      ig = ig * (1 - c) + 247 * c;
-      ib = ib * (1 - c) + 244 * c;
+      ig = ig * (1 - c) + 250 * c;
+      ib = ib * (1 - c) + 248 * c;
       sparkle = c;
     }
 
     r = r * (1 - irisBlend) + ir * irisBlend;
     g = g * (1 - irisBlend) + ig * irisBlend;
     b = b * (1 - irisBlend) + ib * irisBlend;
-    edgeBoost = irisBlend * (0.45 + limbal * 0.25);
+    edgeBoost = irisBlend * (0.5 + limbal * 0.3);
   }
 
-  // Subtle upper lash shadow line along top edge of opening
-  if (upperLidDist < 1.35) {
-    const lashDark = (1 - upperLidDist / 1.35) * 0.58;
+  if (upperLidDist < 1.25) {
+    const lashDark = (1 - upperLidDist / 1.25) * 0.62;
     r *= 1 - lashDark;
     g *= 1 - lashDark;
     b *= 1 - lashDark;
-    edgeBoost = Math.max(edgeBoost, lashDark * 0.6);
+    edgeBoost = Math.max(edgeBoost, lashDark * 0.7);
   }
 
   const lum = 0.299 * r + 0.587 * g + 0.114 * b;
@@ -208,5 +209,6 @@ export function sampleEyePixel(
     lum,
     edgeBoost,
     sparkle,
+    isIris,
   };
 }
