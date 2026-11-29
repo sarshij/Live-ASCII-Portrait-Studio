@@ -3,12 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>For Siya Deo ♡</title>
-    <meta name="description" content="Made with love for Siya Deo, by Sarshij Karn." />
+    <title>Stardust Portrait Studio — Sarshij Karn</title>
+    <meta
+      name="description"
+      content="Turn a photograph into a living constellation in this locally processed particle portrait studio."
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;1,300;1,400&family=JetBrains+Mono:wght@500;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,300;1,400&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/src/style.css" />
@@ -16,30 +19,195 @@
   <body>
     <div id="loading" aria-live="polite">
       <span class="loading-spinner" aria-hidden="true">✦</span>
-      <span>painting you in stardust…</span>
+      <span>preparing the demo portrait…</span>
     </div>
 
-    <main id="stage" aria-label="Interactive ASCII particle portrait of Siya Deo by Sarshij">
-      <canvas
-        id="portrait-canvas"
-        role="img"
-        aria-label="ASCII portrait of Siya Deo whose eyes follow your movement and blink"
-      ></canvas>
+    <header id="site-header">
+      <a class="brand" href="#home" aria-label="Stardust Portrait Studio home">
+        <span class="brand-mark" aria-hidden="true">✦</span>
+        <span class="brand-name">STARDUST <small>PORTRAIT STUDIO</small></span>
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="#how-it-works">The process</a>
+        <a href="#studio">Live studio</a>
+        <a class="nav-creator" href="https://sarshijkarn.com.np" target="_blank" rel="noreferrer">
+          Sarshij Karn <span aria-hidden="true">↗</span>
+        </a>
+      </nav>
+    </header>
 
-      <footer id="signature" aria-label="Signed Sarshij">
-        <span class="from-dash">—</span>
-        <span class="from-name">Sarshij</span>
-        <span class="from-heart" aria-hidden="true">♡</span>
-      </footer>
+    <main>
+      <section id="home" class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-line"></span> A STUDY IN LIGHT &amp; MOTION</p>
+          <h1>Let a portrait<br /><em>find its way home.</em></h1>
+          <p class="hero-intro">
+            A photograph becomes a constellation. Watch tiny particles wander, then gather into
+            someone you love.
+          </p>
+          <div class="hero-actions">
+            <a class="hero-cta" href="#studio">Step into the studio <span aria-hidden="true">↓</span></a>
+            <a class="text-link" href="#how-it-works">Discover the process</a>
+          </div>
+          <div class="hero-credit">
+            <span class="credit-star" aria-hidden="true">✦</span>
+            <div>
+              <span>A CREATIVE EXPERIMENT BY</span>
+              <a href="https://sarshijkarn.com.np" target="_blank" rel="noreferrer">SARSHIJ KARN ↗</a>
+              <small>Electronics &amp; AI · Nepal</small>
+            </div>
+          </div>
+        </div>
 
-      <button
-        id="replay-btn"
-        type="button"
-        aria-label="Replay particle portrait animation"
-      >
-        <span aria-hidden="true">↺</span>
-      </button>
+        <div class="hero-art" aria-label="Creator's demo portrait">
+          <div class="hero-orbit hero-orbit-one" aria-hidden="true"></div>
+          <div class="hero-orbit hero-orbit-two" aria-hidden="true"></div>
+          <span class="hero-spark hero-spark-one" aria-hidden="true">✧</span>
+          <span class="hero-spark hero-spark-two" aria-hidden="true">✦</span>
+          <figure class="hero-portrait">
+            <img id="hero-image" alt="Creator Sarshij Karn's demo portrait" />
+            <div class="hero-image-shade"></div>
+            <figcaption class="hero-image-top">
+              <span><i aria-hidden="true"></i> THE STARDUST STUDY</span>
+              <span>01 — 01</span>
+            </figcaption>
+            <div class="hero-image-bottom">
+              <span>DEMO PORTRAIT</span>
+              <strong>Made of motion.</strong>
+            </div>
+          </figure>
+          <p class="hero-art-note">ANY IMAGE <span>·</span> YOUR OWN CONSTELLATION</p>
+        </div>
+        <a class="scroll-cue" href="#studio" aria-label="Scroll to the live studio">
+          <span>SCROLL TO EXPLORE</span><i aria-hidden="true"></i>
+        </a>
+      </section>
+
+      <section id="studio" class="studio-section">
+        <header class="section-heading">
+          <div>
+            <p class="eyebrow">THE LIVE STUDIO <span>01 / 03</span></p>
+            <h2>Make the particles <em>your own.</em></h2>
+          </div>
+          <p class="studio-intro">
+            Tune the details and watch the portrait respond as you move each slider.
+          </p>
+        </header>
+
+        <div id="app">
+          <aside id="editor" aria-label="Portrait settings">
+            <div class="editor-heading">
+              <p class="editor-kicker">YOUR CANVAS</p>
+              <h3>Start with a photo.</h3>
+              <p>Try the demo, or bring in an image of your own.</p>
+            </div>
+
+            <label class="upload-card" for="image-input">
+              <span class="upload-icon" aria-hidden="true">＋</span>
+              <span class="upload-title">Choose your image</span>
+              <span class="upload-note">Square crop · stays on this device</span>
+              <input id="image-input" type="file" accept="image/*" />
+            </label>
+
+            <label class="toggle-control" for="remove-white-bg">
+              <input id="remove-white-bg" type="checkbox" />
+              <span>Remove white background</span>
+            </label>
+
+            <label class="field-label" for="subject-name">A name to keep close</label>
+            <input
+              id="subject-name"
+              class="text-input"
+              type="text"
+              maxlength="32"
+              value="Sarshij Karn"
+              placeholder="Enter a name"
+            />
+
+            <section class="controls" aria-label="Live portrait effects">
+              <label class="range-control" for="density">
+                <span>Particle detail <output id="density-value">136</output></span>
+                <input id="density" type="range" min="70" max="150" value="136" />
+              </label>
+              <label class="range-control" for="wander">
+                <span>Wandering time <output id="wander-value">3.0s</output></span>
+                <input id="wander" type="range" min="1" max="7" step="0.5" value="3" />
+              </label>
+              <label class="range-control" for="gather">
+                <span>Gathering time <output id="gather-value">4.0s</output></span>
+                <input id="gather" type="range" min="2" max="9" step="0.5" value="4" />
+              </label>
+              <label class="range-control" for="glow">
+                <span>Stardust glow <output id="glow-value">100%</output></span>
+                <input id="glow" type="range" min="0" max="160" step="5" value="100" />
+              </label>
+            </section>
+
+            <button id="generate-btn" class="primary-button" type="button">Play the reveal</button>
+            <div class="button-row">
+              <button id="replay-btn" type="button" aria-label="Replay particle portrait animation">
+                Replay
+              </button>
+              <button id="save-btn" type="button" disabled>Save PNG</button>
+            </div>
+            <p id="editor-status" role="status" aria-live="polite">Explore the demo, then make it yours.</p>
+            <p class="privacy-note"><span aria-hidden="true">✦</span> Your photo never leaves this device.</p>
+          </aside>
+
+          <section id="stage" aria-label="Live demo particle portrait">
+            <div class="preview-caption">
+              <span><i aria-hidden="true"></i> LIVE PREVIEW</span>
+              <span id="preview-label">DEMO BY SARSHIJ KARN</span>
+            </div>
+            <canvas id="portrait-canvas" role="img" aria-label="Animated particle portrait"></canvas>
+            <footer id="signature" aria-label="Portrait dedication">
+              <span class="from-dash">—</span>
+              <span class="from-name">Sarshij Karn</span>
+              <span class="from-heart" aria-hidden="true">♡</span>
+            </footer>
+          </section>
+        </div>
+      </section>
+
+      <section id="how-it-works" class="process-section">
+        <div class="section-heading process-heading">
+          <div>
+            <p class="eyebrow">A LITTLE BIT OF MAGIC <span>02 / 03</span></p>
+            <h2>From photograph<br />to <em>constellation.</em></h2>
+          </div>
+          <p class="studio-intro">
+            No account, upload, or complicated setup. Just a photo, a few choices, and a little
+            patience.
+          </p>
+        </div>
+        <div class="process-grid">
+          <article class="process-card">
+            <span class="process-number">01</span>
+            <span class="process-icon" aria-hidden="true">◌</span>
+            <h3>Choose a moment</h3>
+            <p>Use the demo or choose a photo from your device. It stays right here in your browser.</p>
+          </article>
+          <article class="process-card">
+            <span class="process-number">02</span>
+            <span class="process-icon" aria-hidden="true">✧</span>
+            <h3>Shape the stardust</h3>
+            <p>Adjust particle detail, drift, gathering, and glow. The portrait updates as you explore.</p>
+          </article>
+          <article class="process-card">
+            <span class="process-number">03</span>
+            <span class="process-icon" aria-hidden="true">♡</span>
+            <h3>Keep it close</h3>
+            <p>Add a dedication, watch the reveal, then save your finished portrait as a PNG.</p>
+          </article>
+        </div>
+      </section>
     </main>
+
+    <footer id="site-footer">
+      <a class="footer-brand" href="#home"><span aria-hidden="true">✦</span> STARDUST PORTRAIT STUDIO</a>
+      <p>A creative experiment by <a href="https://sarshijkarn.com.np" target="_blank" rel="noreferrer">Sarshij Karn</a> · Electronics &amp; AI · Nepal</p>
+      <a class="footer-top" href="#home">BACK TO THE STARS ↑</a>
+    </footer>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

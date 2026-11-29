@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "ascii-art",
+  "name": "stardust-portrait-studio",
   "compatibility_date": "2025-04-01",
   "assets": {
     "directory": "./dist",

@@ -1,41 +1,53 @@
-import { EYE_SOCKETS, SOURCE_SIZE, sampleEyePixel } from './eyeGeometry';
-
 /**
  * Curated Latin-1 + ASCII special-character sets with guaranteed uniform
  * monospace cell metrics across Windows, macOS, iOS, and Android.
  */
-const SKIN_RAMP = '·,:;~=+*';
+const SOURCE_SIZE = 460;
+const MIDTONE_RAMP = '·,:;~=+*';
 const HIGHLIGHT_RAMP = '+*×°%#';
-const DARK_FEATURE_RAMP = ':;~=+*#%@';
+const SHADOW_RAMP = ':;~=+*#%@';
 
 export const CHAR_ASPECT = 0.60;
 
 export interface PortraitCell {
   col: number;
   row: number;
-  ix: number;
-  iy: number;
-  cellW: number;
-  cellH: number;
   alpha: number;
   r: number;
   g: number;
   b: number;
   char: string;
-  edge: number;
-  eyeIndex: number;
 }
 
 export interface SampledPortrait {
   cols: number;
   rows: number;
   cells: PortraitCell[];
-  eyesCenterNormX: number;
-  eyesCenterNormY: number;
 }
+
+export interface PortraitSamplingOptions {
+  removeWhiteBackground?: boolean;
+}
+
+interface PreparedPortraitSource {
+  data: Uint8ClampedArray;
+  fgAlpha: Float32Array;
+  toneBlur: Float32Array;
+  microBlur: Float32Array;
+}
+
+const preparedSourceCache = new WeakMap<HTMLImageElement, Map<boolean, PreparedPortraitSource>>();
 
 function clampByte(v: number): number {
   return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+}
+
+function buildAlphaMask(data: Uint8ClampedArray, size: number): Float32Array {
+  const alpha = new Float32Array(size * size);
+  for (let i = 0; i < alpha.length; i++) {
+    alpha[i] = data[i * 4 + 3] / 255;
+  }
+  return alpha;
 }
 
 /**
@@ -103,10 +115,7 @@ function buildForegroundMask(data: Uint8ClampedArray, size: number): Float32Arra
         }
       }
 
-      let a = 1 - (bgN / tot) * 1.2;
-      if (y > size - 26) {
-        a *= (size - y) / 26;
-      }
+      const a = 1 - (bgN / tot) * 1.2;
       alpha[idx] = Math.max(0, Math.min(1, a));
     }
   }
@@ -192,7 +201,14 @@ function buildForegroundBlur(
   return out;
 }
 
-export function samplePortrait(img: HTMLImageElement, cols: number): SampledPortrait {
+function preparePortraitSource(
+  img: HTMLImageElement,
+  removeWhiteBackground: boolean
+): PreparedPortraitSource {
+  let variants = preparedSourceCache.get(img);
+  const cached = variants?.get(removeWhiteBackground);
+  if (cached) return cached;
+
   const off = document.createElement('canvas');
   off.width = SOURCE_SIZE;
   off.height = SOURCE_SIZE;
@@ -201,13 +217,44 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
     throw new Error('Cannot create 2D context for portrait sampling');
   }
 
-  ctx.drawImage(img, 0, 0, SOURCE_SIZE, SOURCE_SIZE);
+  const scale = Math.max(SOURCE_SIZE / img.naturalWidth, SOURCE_SIZE / img.naturalHeight);
+  const drawW = img.naturalWidth * scale;
+  const drawH = img.naturalHeight * scale;
+  ctx.drawImage(img, (SOURCE_SIZE - drawW) / 2, (SOURCE_SIZE - drawH) / 2, drawW, drawH);
   const { data } = ctx.getImageData(0, 0, SOURCE_SIZE, SOURCE_SIZE);
-  const fgAlpha = buildForegroundMask(data, SOURCE_SIZE);
+  const fgAlpha = removeWhiteBackground
+    ? buildForegroundMask(data, SOURCE_SIZE)
+    : buildAlphaMask(data, SOURCE_SIZE);
+  if (removeWhiteBackground) {
+    for (let i = 0; i < fgAlpha.length; i++) {
+      fgAlpha[i] *= data[i * 4 + 3] / 255;
+    }
+  }
 
-  // Radius-5 smooth skin buffer and radius-1 micro-detail buffer
-  const skinBlur = buildForegroundBlur(data, fgAlpha, SOURCE_SIZE, 5);
-  const microBlur = buildForegroundBlur(data, fgAlpha, SOURCE_SIZE, 1);
+  const prepared = {
+    data,
+    fgAlpha,
+    toneBlur: buildForegroundBlur(data, fgAlpha, SOURCE_SIZE, 5),
+    microBlur: buildForegroundBlur(data, fgAlpha, SOURCE_SIZE, 1),
+  };
+  if (!variants) {
+    variants = new Map();
+    preparedSourceCache.set(img, variants);
+  }
+  variants.set(removeWhiteBackground, prepared);
+  return prepared;
+}
+
+export function samplePortrait(
+  img: HTMLImageElement,
+  cols: number,
+  options: PortraitSamplingOptions = {}
+): SampledPortrait {
+  const removeWhiteBackground = options.removeWhiteBackground ?? true;
+  const { data, fgAlpha, toneBlur, microBlur } = preparePortraitSource(
+    img,
+    removeWhiteBackground
+  );
 
   const rows = Math.round(cols * CHAR_ASPECT);
   const cellW = SOURCE_SIZE / cols;
@@ -244,9 +291,9 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
           sumR += data[p] * a;
           sumG += data[p + 1] * a;
           sumB += data[p + 2] * a;
-          sumSR += skinBlur[o] * a;
-          sumSG += skinBlur[o + 1] * a;
-          sumSB += skinBlur[o + 2] * a;
+          sumSR += toneBlur[o] * a;
+          sumSG += toneBlur[o + 1] * a;
+          sumSB += toneBlur[o + 2] * a;
           sumMR += microBlur[o] * a;
           sumMG += microBlur[o + 1] * a;
           sumMB += microBlur[o + 2] * a;
@@ -272,16 +319,12 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
       const slum = 0.299 * sr + 0.587 * sg + 0.114 * sb;
       const mlum = 0.299 * mr + 0.587 * mg + 0.114 * mb;
 
-      // Edge-preserving skin smoothing: evens out cheek/forehead lighting & JPEG blocks
-      // while keeping eyebrows, eyes, nostrils, lips, and hair crisp
+      // Edge-preserving smoothing reduces image noise while keeping contrast detail crisp.
       const edgeDiff = (Math.abs(r0 - sr) + Math.abs(g0 - sg) + Math.abs(b0 - sb)) / 3;
       const smoothW = Math.max(0, Math.min(0.84, 1 - edgeDiff / 18));
       let r = r0 * (1 - smoothW) + sr * smoothW;
       let g = g0 * (1 - smoothW) + sg * smoothW;
       let b = b0 * (1 - smoothW) + sb * smoothW;
-
-      const ix = (col + 0.5) * cellW;
-      const iy = (row + 0.5) * cellH;
 
       // Detail signal inside solid foreground (avoid halo artifacts along outer hair)
       const detail = avgA > 0.72 ? mlum - slum : 0;
@@ -301,14 +344,6 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
       g = clampByte(Math.pow(g / 255, 0.92) * 255);
       b = clampByte(Math.pow(b / 255, 0.92) * 255);
 
-      const faceDist = Math.hypot((ix - 230) / 108, (iy - 205) / 134);
-      const faceEdge = Math.max(0, Math.min(1, (1.06 - faceDist) / 0.24));
-      const faceMask = faceEdge * faceEdge * (3 - 2 * faceEdge);
-      const faceLift = 24 * faceMask;
-      r = clampByte(r + faceLift);
-      g = clampByte(g + faceLift);
-      b = clampByte(b + faceLift);
-
       const fLum = 0.299 * r + 0.587 * g + 0.114 * b;
 
       // Fade outer hair edge smoothly instead of glowing white/gray
@@ -319,49 +354,31 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
         b = clampByte(b * fade);
       }
 
-      // Deterministic micro-dither eliminates visible stepped contour rings on smooth skin
+      // Deterministic micro-dither softens stepped tonal transitions.
       const dither = (((row * 7 + col * 13) % 11) - 5) / 11 * 0.12;
       let char: string;
       if (detail < -11) {
         const t = Math.min(1, Math.max(0.25, 0.48 + Math.abs(detail) / 70 + dither * 0.5));
-        const idx = Math.min(DARK_FEATURE_RAMP.length - 1, Math.max(0, Math.floor(t * (DARK_FEATURE_RAMP.length - 1))));
-        char = DARK_FEATURE_RAMP[idx];
+        const idx = Math.min(SHADOW_RAMP.length - 1, Math.max(0, Math.floor(t * (SHADOW_RAMP.length - 1))));
+        char = SHADOW_RAMP[idx];
       } else if (detail > 10 && fLum > 165) {
         const t = Math.min(1, Math.max(0.1, (detail - 8) / 30 + dither * 0.4));
         const idx = Math.min(HIGHLIGHT_RAMP.length - 1, Math.max(0, Math.floor(t * (HIGHLIGHT_RAMP.length - 1))));
         char = HIGHLIGHT_RAMP[idx];
       } else {
         const t = Math.min(1, Math.max(0.08, fLum / 230 + dither));
-        const idx = Math.min(SKIN_RAMP.length - 1, Math.max(0, Math.floor(t * (SKIN_RAMP.length - 1))));
-        char = SKIN_RAMP[idx];
-      }
-
-      let eyeIndex = -1;
-      for (let e = 0; e < EYE_SOCKETS.length; e++) {
-        const eye = EYE_SOCKETS[e];
-        if (
-          Math.abs(ix - eye.cx) <= eye.rx + cellW * 0.95 &&
-          Math.abs(iy - eye.cy) <= Math.max(eye.ryTop, eye.ryBot) + cellH * 0.95
-        ) {
-          eyeIndex = e;
-          break;
-        }
+        const idx = Math.min(MIDTONE_RAMP.length - 1, Math.max(0, Math.floor(t * (MIDTONE_RAMP.length - 1))));
+        char = MIDTONE_RAMP[idx];
       }
 
       cells.push({
         col,
         row,
-        ix,
-        iy,
-        cellW,
-        cellH,
         alpha: avgA,
         r,
         g,
         b,
         char,
-        edge: Math.min(1, Math.abs(detail) / 35),
-        eyeIndex,
       });
     }
   }
@@ -370,95 +387,5 @@ export function samplePortrait(img: HTMLImageElement, cols: number): SampledPort
     cols,
     rows,
     cells,
-    eyesCenterNormX: (EYE_SOCKETS[0].cx + EYE_SOCKETS[1].cx) / 2 / SOURCE_SIZE,
-    eyesCenterNormY: (EYE_SOCKETS[0].cy + EYE_SOCKETS[1].cy) / 2 / SOURCE_SIZE,
-  };
-}
-
-export interface DynamicEyeStyle {
-  char: string;
-  r: number;
-  g: number;
-  b: number;
-  alpha: number;
-  isSparkle: boolean;
-}
-
-export function evaluateEyeCell(
-  cell: PortraitCell,
-  gazeX: number,
-  gazeY: number,
-  blinkOpen: number
-): DynamicEyeStyle {
-  const eye = EYE_SOCKETS[cell.eyeIndex];
-  if (!eye) {
-    return { char: cell.char, r: cell.r, g: cell.g, b: cell.b, alpha: cell.alpha, isSparkle: false };
-  }
-
-  let accR = 0;
-  let accG = 0;
-  let accB = 0;
-  let accMask = 0;
-  let accSparkle = 0;
-  let accIris = 0;
-  const S = 3;
-
-  for (let sy = 0; sy < S; sy++) {
-    const oy = ((sy + 0.5) / S - 0.5) * cell.cellH;
-    for (let sx = 0; sx < S; sx++) {
-      const ox = ((sx + 0.5) / S - 0.5) * cell.cellW;
-      const s = sampleEyePixel(eye, cell.ix + ox, cell.iy + oy, gazeX, gazeY, blinkOpen);
-      if (s) {
-        const w = s.alpha;
-        accMask += w;
-        accR += s.r * w + cell.r * (1 - w);
-        accG += s.g * w + cell.g * (1 - w);
-        accB += s.b * w + cell.b * (1 - w);
-        accSparkle += s.sparkle;
-        accIris += s.isIris * w;
-      } else {
-        accR += cell.r;
-        accG += cell.g;
-        accB += cell.b;
-      }
-    }
-  }
-
-  const inv = 1 / (S * S);
-  const avgM = accMask * inv;
-  if (avgM < 0.04) {
-    return { char: cell.char, r: cell.r, g: cell.g, b: cell.b, alpha: cell.alpha, isSparkle: false };
-  }
-
-  const r = clampByte(accR * inv);
-  const g = clampByte(accG * inv);
-  const b = clampByte(accB * inv);
-  const avS = accSparkle * inv;
-  const avI = accIris * inv;
-
-  if (avS > 0.24) {
-    return { char: '✦', r: 255, g: 250, b: 248, alpha: cell.alpha, isSparkle: true };
-  }
-
-  if (avI > 0.45) {
-    return {
-      char: avI > 0.72 ? '●' : '@',
-      r: Math.max(r, 26),
-      g: Math.max(g, 14),
-      b: Math.max(b, 14),
-      alpha: cell.alpha,
-      isSparkle: false,
-    };
-  }
-
-  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-  const scleraChar = lum > 180 ? '*' : lum > 110 ? '+' : '~';
-  return {
-    char: scleraChar,
-    r,
-    g,
-    b,
-    alpha: cell.alpha,
-    isSparkle: false,
   };
 }

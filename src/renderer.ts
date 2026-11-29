@@ -1,7 +1,6 @@
 import type { SampledPortrait } from './portraitSampler';
-import { evaluateEyeCell, CHAR_ASPECT } from './portraitSampler';
+import { CHAR_ASPECT } from './portraitSampler';
 import type { ParticleSystem } from './particleSystem';
-import type { GazeState } from './gazeController';
 
 interface FloatHeart {
   x: number;
@@ -85,6 +84,7 @@ export class Renderer {
   private portrait: SampledPortrait | null = null;
   private particleSystem: ParticleSystem | null = null;
   private reducedMotion: boolean;
+  private glow = 1;
   private fontFamily = '"JetBrains Mono", "Cascadia Mono", "Consolas", "Courier New", monospace';
 
   private gridOffsetX = 0;
@@ -104,9 +104,6 @@ export class Renderer {
   private trail: TrailSpark[] = [];
   private sceneInitDone = false;
 
-  // Natural involuntary blink state (about once every two seconds)
-  private nextBlinkTime = performance.now() + 2000;
-  private blinkProgress = -1;
   private moonSprite: HTMLCanvasElement | null = null;
   private moonSpriteRadius = 0;
 
@@ -124,6 +121,10 @@ export class Renderer {
 
   setParticleSystem(ps: ParticleSystem): void {
     this.particleSystem = ps;
+  }
+
+  setGlow(amount: number): void {
+    this.glow = Math.max(0, Math.min(1.6, amount));
   }
 
   private sideXRange(side: -1 | 1, padding: number): { min: number; max: number } {
@@ -197,12 +198,6 @@ export class Renderer {
       gridOffsetY: this.gridOffsetY,
       cellW: this.cellPxW,
       cellH: this.cellPxH,
-      eyesCenterX: this.portrait
-        ? this.gridOffsetX + this.portrait.eyesCenterNormX * this.portraitPxW
-        : this.cssW / 2,
-      eyesCenterY: this.portrait
-        ? this.gridOffsetY + this.portrait.eyesCenterNormY * this.portraitPxH
-        : this.cssH * 0.44,
     };
   }
 
@@ -671,24 +666,6 @@ export class Renderer {
     }
   }
 
-  // ── Natural Blink ─────────────────────────────────────────────────────────
-  private computeBlinkOpen(now: number, dt: number): number {
-    if (this.reducedMotion) return 1;
-    if (this.blinkProgress >= 0) {
-      this.blinkProgress += dt / 0.22;
-      if (this.blinkProgress >= 1) {
-        this.blinkProgress = -1;
-        this.nextBlinkTime = now + 1780;
-        return 1;
-      }
-      return Math.abs(this.blinkProgress * 2 - 1) * 0.92 + 0.08;
-    }
-    if (now >= this.nextBlinkTime) {
-      this.blinkProgress = 0;
-    }
-    return 1;
-  }
-
   private drawFormationReveal(progress: number, now: number): void {
     if (this.reducedMotion || progress >= 0.96) return;
 
@@ -707,7 +684,7 @@ export class Renderer {
       const x = cx + Math.cos(angle) * orbitX * drift;
       const y = cy + Math.sin(angle * 1.13) * orbitY * drift;
       const pulse = 0.38 + 0.62 * (0.5 + 0.5 * Math.sin(now * 0.003 + i * 0.9));
-      ctx.globalAlpha = (1 - progress * 0.72) * pulse * 0.58;
+      ctx.globalAlpha = (1 - progress * 0.72) * pulse * 0.58 * this.glow;
       ctx.fillStyle = i % 4 === 0 ? '#f3d7a3' : '#f6becb';
       ctx.beginPath();
       ctx.arc(x, y, 1 + pulse * 1.4, 0, Math.PI * 2);
@@ -717,7 +694,7 @@ export class Renderer {
   }
 
   // ── Main Draw ─────────────────────────────────────────────────────────────
-  draw(gaze: GazeState, now: number, dt: number): void {
+  draw(now: number, dt: number): void {
     const portrait = this.portrait;
     const ps = this.particleSystem;
     if (!portrait || !ps) return;
@@ -739,16 +716,16 @@ export class Renderer {
     }
     this.drawMoon();
 
-    // 3. Soft romantic rose-plum aura behind Siya
+    // 3. Soft romantic rose-plum aura behind the portrait
     const cx = this.gridOffsetX + this.portraitPxW * 0.5;
     const cy = this.gridOffsetY + this.portraitPxH * 0.46;
     const gr = Math.max(this.portraitPxW, this.portraitPxH) * 0.78;
     const breathe = this.reducedMotion ? 1 : 0.94 + Math.sin(now * 0.00125) * 0.06;
     const reveal = Math.max(0, Math.min(1, ps.progress * 1.35));
     const aura = ctx.createRadialGradient(cx, cy, 0, cx, cy, gr);
-    aura.addColorStop(0, `rgba(151, 46, 91, ${0.30 * breathe * reveal})`);
-    aura.addColorStop(0.42, `rgba(104, 30, 82, ${0.24 * breathe * reveal})`);
-    aura.addColorStop(0.72, `rgba(186, 119, 96, ${0.08 * breathe * reveal})`);
+    aura.addColorStop(0, `rgba(151, 46, 91, ${Math.min(0.8, 0.30 * breathe * reveal * this.glow)})`);
+    aura.addColorStop(0.42, `rgba(104, 30, 82, ${Math.min(0.8, 0.24 * breathe * reveal * this.glow)})`);
+    aura.addColorStop(0.72, `rgba(186, 119, 96, ${Math.min(0.8, 0.08 * breathe * reveal * this.glow)})`);
     aura.addColorStop(1, 'rgba(7, 3, 13, 0)');
     ctx.fillStyle = aura;
     ctx.fillRect(0, 0, cw, ch);
@@ -765,17 +742,7 @@ export class Renderer {
     // 5. Corner botanical roses
     this.drawCornerRoses();
 
-    // 6. Dynamic eye evaluation (8-direction tracking + natural blink)
-    const blinkOpen = this.computeBlinkOpen(now, dt);
-    if (ps.progress > 0.05) {
-      for (const cell of portrait.cells) {
-        if (cell.eyeIndex < 0) continue;
-        const dyn = evaluateEyeCell(cell, gaze.x, gaze.y, blinkOpen);
-        ps.updateEyeCell(cell.col, cell.row, dyn.r, dyn.g, dyn.b, dyn.char, dyn.isSparkle);
-      }
-    }
-
-    // 7. Portrait particles
+    // 6. Portrait particles
     const particles = ps.getParticles();
     const fontSize = Math.max(4.5, this.cellPxH * 1.03);
     ctx.font = `600 ${fontSize.toFixed(1)}px ${this.fontFamily}`;
@@ -788,16 +755,6 @@ export class Renderer {
 
       const sg = p.settled ? 0 : Math.pow(1 - p.settleFraction, 2.8) * 0.55;
       ctx.globalAlpha = Math.min(1, p.alpha);
-
-      if (p.isEyeSparkle && p.settled) {
-        ctx.save();
-        ctx.shadowBlur = 9;
-        ctx.shadowColor = 'rgba(255, 232, 238, 0.9)';
-        ctx.fillStyle = '#fff9f8';
-        ctx.fillText(p.char, p.x, p.y);
-        ctx.restore();
-        continue;
-      }
 
       if (!p.settled && (p.col + p.row * 3) % 13 === 0) {
         ctx.save();
@@ -825,7 +782,7 @@ export class Renderer {
 
     ctx.globalAlpha = 1;
 
-    // 8. Drifting rose petals, floating hearts & cursor sparkle trail
+    // 7. Drifting rose petals, floating hearts & cursor sparkle trail
     if (!this.reducedMotion) {
       this.updatePetals(dt, now);
       this.spawnHearts(dt);
