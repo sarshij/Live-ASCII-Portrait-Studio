@@ -3,64 +3,46 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>For Siya Deo — with love ✦</title>
+    <title>For Siya ✦</title>
     <meta name="description" content="A little something made just for you, with all my heart." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400;1,500&family=EB+Garamond:ital,wght@0,400;1,400&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;1,300&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <!-- Loading state -->
-    <div id="loading" aria-live="polite" aria-label="Loading portrait…">
+    <div id="loading" aria-live="polite">
       <span class="loading-spinner" aria-hidden="true">✦</span>
       <span>painting you in stardust…</span>
     </div>
 
     <!-- Main stage -->
-    <main id="stage" aria-label="Portrait of Siya Deo made with love from Sarshij Karn">
-      <!-- ASCII portrait canvas -->
+    <main id="stage" aria-label="Portrait of Siya Deo — a gift from Sarshij">
+      <!-- ASCII portrait canvas — full viewport -->
       <canvas
         id="portrait-canvas"
         role="img"
-        aria-label="ASCII art portrait of Siya Deo — her eyes follow your gaze"
+        aria-label="ASCII art portrait of Siya Deo, her eyes follow your gaze"
       ></canvas>
 
-      <!-- Interaction hint (appears after portrait assembles) -->
-      <p id="interaction-hint" class="hint" aria-hidden="true">
-        <span class="hint-mouse">Move your cursor over her — watch what happens ✦</span>
-        <span class="hint-touch">Touch &amp; drag anywhere to guide her gaze ✦</span>
-      </p>
+      <!-- Only signature remains -->
+      <footer id="signature" aria-label="From Sarshij">
+        <span class="from-dash">—</span>
+        <span class="from-name">Sarshij</span>
+        <span class="from-heart" aria-hidden="true">♡</span>
+      </footer>
 
-      <!-- Romantic caption -->
-      <section id="caption-block" aria-labelledby="caption">
-        <h1 id="caption" class="name-title" aria-label="Siya Deo">
-          <span class="name-word">Siya</span>
-          <span class="name-sep" aria-hidden="true"> ✦ </span>
-          <span class="name-word">Deo</span>
-        </h1>
-        <p id="subtitle" class="love-verse" aria-label="A verse for Siya">
-          In every line of code I write,<br />
-          in every star that blinks at night —<br />
-          <em>it's always you I'm thinking of.</em>
-        </p>
-        <p class="from-line">
-          — <span class="from-name">Sarshij</span>
-          <span class="from-heart" aria-hidden="true">♡</span>
-        </p>
-      </section>
-
-      <!-- Replay button -->
+      <!-- Replay -->
       <button
         id="replay-btn"
         type="button"
         aria-label="Replay the portrait falling into place"
-        class="replay-btn"
       >
-        <span aria-hidden="true">↺</span> Replay
+        <span aria-hidden="true">↺</span>
       </button>
     </main>
 

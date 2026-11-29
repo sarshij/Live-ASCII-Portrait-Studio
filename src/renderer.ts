@@ -3,29 +3,18 @@ import { evaluateEyeCell } from './portraitSampler';
 import type { ParticleSystem } from './particleSystem';
 import type { GazeState } from './gazeController';
 
-/** Stardust / floating heart ember data */
+/** Stardust / floating heart ember */
 interface FloatEmber {
-  x: number;
-  y: number;
-  vy: number;
-  vx: number;
-  size: number;
-  opacity: number;
-  char: string;
-  hue: number;
-  lifespan: number;
-  age: number;
+  x: number; y: number;
+  vx: number; vy: number;
+  size: number; opacity: number;
+  char: string; hue: number;
+  lifespan: number; age: number;
 }
 
 const EMBER_CHARS = ['✦', '✧', '♡', '·', '⋆', '˚', '•', '°'];
 
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-function hsla(h: number, s: number, l: number, a: number): string {
-  return `hsla(${h},${s}%,${l}%,${a})`;
-}
+function lerp(a: number, b: number, t: number): number { return a + (b - a) * t; }
 
 export class Renderer {
   private canvas: HTMLCanvasElement;
@@ -37,16 +26,16 @@ export class Renderer {
   private fontFamily = '"Courier New", Courier, monospace';
   private reducedMotion: boolean;
 
-  /** Layout values computed on each resize */
+  // Layout — recomputed on every resize
   private gridOffsetX = 0;
   private gridOffsetY = 0;
   private cellPxW = 0;
   private cellPxH = 0;
   private portraitPxW = 0;
   private portraitPxH = 0;
-
-  /** Glow pass: reserved for future multi-pass rendering */
-  private glowCanvas: OffscreenCanvas | null = null;
+  // logical (CSS) canvas size
+  private cssW = 0;
+  private cssH = 0;
 
   constructor(canvas: HTMLCanvasElement, reducedMotion: boolean) {
     this.canvas = canvas;
@@ -56,38 +45,25 @@ export class Renderer {
     this.ctx = ctx;
   }
 
-  setPortrait(portrait: SampledPortrait): void {
-    this.portrait = portrait;
-  }
+  setPortrait(portrait: SampledPortrait): void { this.portrait = portrait; }
+  setParticleSystem(ps: ParticleSystem): void   { this.particleSystem = ps; }
 
-  setParticleSystem(ps: ParticleSystem): void {
-    this.particleSystem = ps;
-  }
-
-  /**
-   * Returns the layout config needed by the ParticleSystem and GazeController.
-   */
   computeLayout(): {
-    gridOffsetX: number;
-    gridOffsetY: number;
-    cellW: number;
-    cellH: number;
-    eyesCenterX: number;
-    eyesCenterY: number;
+    gridOffsetX: number; gridOffsetY: number;
+    cellW: number; cellH: number;
+    eyesCenterX: number; eyesCenterY: number;
   } {
     return {
       gridOffsetX: this.gridOffsetX,
       gridOffsetY: this.gridOffsetY,
       cellW: this.cellPxW,
       cellH: this.cellPxH,
-      eyesCenterX:
-        this.portrait
-          ? this.gridOffsetX + this.portrait.eyesCenterNormX * this.portraitPxW
-          : this.canvas.width / 2,
-      eyesCenterY:
-        this.portrait
-          ? this.gridOffsetY + this.portrait.eyesCenterNormY * this.portraitPxH
-          : this.canvas.height * 0.42,
+      eyesCenterX: this.portrait
+        ? this.gridOffsetX + this.portrait.eyesCenterNormX * this.portraitPxW
+        : this.cssW / 2,
+      eyesCenterY: this.portrait
+        ? this.gridOffsetY + this.portrait.eyesCenterNormY * this.portraitPxH
+        : this.cssH * 0.44,
     };
   }
 
@@ -96,74 +72,65 @@ export class Renderer {
     const rect = container.getBoundingClientRect();
     const dpr = devicePixelRatio;
 
-    this.canvas.width = Math.round(rect.width * dpr);
+    this.canvas.width  = Math.round(rect.width  * dpr);
     this.canvas.height = Math.round(rect.height * dpr);
-    this.canvas.style.width = `${rect.width}px`;
+    this.canvas.style.width  = `${rect.width}px`;
     this.canvas.style.height = `${rect.height}px`;
     this.ctx.scale(dpr, dpr);
+    this.cssW = rect.width;
+    this.cssH = rect.height;
 
-    // The portrait grid fills up to 92 vw / 85 vh, centered,
-    // preserving a 1:1 portrait aspect ratio (cols x rows in character space).
-    if (this.portrait) {
-      const { cols, rows } = this.portrait;
-      const charAspect = rows / cols; // height / width in character-cell units
-      const availW = rect.width * 0.9;
-      const availH = rect.height * 0.74; // leave room for caption below
+    if (!this.portrait) return;
 
-      let pxW: number;
-      let pxH: number;
+    const { cols, rows } = this.portrait;
+    // characters are ~0.56 w/h, so the grid's true pixel aspect is rows/cols * (1/0.56)
+    const charAspect = (rows / cols) * (1 / 0.56); // height / width in pixels
 
-      if (availW * charAspect <= availH) {
-        pxW = availW;
-        pxH = availW * charAspect;
-      } else {
-        pxH = availH;
-        pxW = availH / charAspect;
-      }
+    // Fill 96 % width OR 90 % height (less the 3.5 rem signature strip at bottom)
+    const signatureStripPx = Math.max(52, rect.height * 0.072);
+    const availW = rect.width  * 0.96;
+    const availH = rect.height * 0.96 - signatureStripPx;
 
-      this.cellPxW = pxW / cols;
-      this.cellPxH = pxH / rows;
-      this.portraitPxW = pxW;
-      this.portraitPxH = pxH;
-      this.gridOffsetX = (rect.width - pxW) / 2;
-      this.gridOffsetY = rect.height * 0.07; // slight top margin
-
-      // Rebuild glow offscreen canvas (reserved for future multi-pass glow)
-      try {
-        this.glowCanvas = new OffscreenCanvas(
-          Math.round(rect.width),
-          Math.round(rect.height)
-        );
-        void this.glowCanvas.getContext('2d');
-      } catch {
-        this.glowCanvas = null;
-      }
+    let pxW: number, pxH: number;
+    if (availW * charAspect <= availH) {
+      pxW = availW;
+      pxH = availW * charAspect;
+    } else {
+      pxH = availH;
+      pxW = availH / charAspect;
     }
+
+    this.cellPxW = pxW / cols;
+    this.cellPxH = pxH / rows;
+    this.portraitPxW = pxW;
+    this.portraitPxH = pxH;
+
+    // Centre the portrait (vertically shifted slightly up to leave room for signature)
+    this.gridOffsetX = (rect.width  - pxW) / 2;
+    this.gridOffsetY = (rect.height - pxH - signatureStripPx) / 2;
   }
 
-  private spawnEmbers(dt: number, _now: number): void {
+  // ── Embers ──────────────────────────────────────────────────────────────────
+  private spawnEmbers(dt: number): void {
     if (this.reducedMotion) return;
     this.emberSpawnTimer += dt;
-    const rate = 0.18; // embers per second
+    const rate = 0.22;
     if (this.emberSpawnTimer > 1 / rate) {
       this.emberSpawnTimer = 0;
-      const e: FloatEmber = {
+      this.embers.push({
         x: this.gridOffsetX + Math.random() * this.portraitPxW,
-        y: this.gridOffsetY + this.portraitPxH * (0.3 + Math.random() * 0.65),
-        vx: (Math.random() - 0.5) * 14,
-        vy: -(8 + Math.random() * 18),
-        size: 8 + Math.random() * 11,
+        y: this.gridOffsetY + this.portraitPxH * (0.25 + Math.random() * 0.65),
+        vx: (Math.random() - 0.5) * 16,
+        vy: -(9 + Math.random() * 20),
+        size: 9 + Math.random() * 12,
         opacity: 0,
         char: EMBER_CHARS[Math.floor(Math.random() * EMBER_CHARS.length)],
-        hue: 330 + Math.random() * 50, // rose to warm-gold
-        lifespan: 2.6 + Math.random() * 2.2,
+        hue: 325 + Math.random() * 55,
+        lifespan: 2.4 + Math.random() * 2.0,
         age: 0,
-      };
-      this.embers.push(e);
+      });
+      if (this.embers.length > 42) this.embers.splice(0, this.embers.length - 42);
     }
-
-    // Keep ember count bounded
-    if (this.embers.length > 38) this.embers.splice(0, this.embers.length - 38);
   }
 
   private updateEmbers(dt: number): void {
@@ -171,21 +138,14 @@ export class Renderer {
       const e = this.embers[i];
       e.age += dt;
       const t = e.age / e.lifespan;
-      if (t >= 1) {
-        this.embers.splice(i, 1);
-        continue;
-      }
+      if (t >= 1) { this.embers.splice(i, 1); continue; }
       e.x += e.vx * dt;
       e.y += e.vy * dt;
-      e.vy += 2.5 * dt; // gentle gravity
-      e.vx *= 0.985;
-
-      // Fade in then out
-      e.opacity = t < 0.18
-        ? t / 0.18
-        : t < 0.72
-        ? 1
-        : 1 - (t - 0.72) / 0.28;
+      e.vy += 2.8 * dt;
+      e.vx *= 0.982;
+      e.opacity = t < 0.15 ? t / 0.15
+                : t < 0.70 ? 1
+                : 1 - (t - 0.70) / 0.30;
     }
   }
 
@@ -193,9 +153,9 @@ export class Renderer {
     const ctx = this.ctx;
     for (const e of this.embers) {
       ctx.save();
-      ctx.globalAlpha = e.opacity * 0.72;
+      ctx.globalAlpha = e.opacity * 0.70;
       ctx.font = `${e.size}px serif`;
-      ctx.fillStyle = hsla(e.hue, 90, 76, 1);
+      ctx.fillStyle = `hsl(${e.hue},88%,74%)`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(e.char, e.x, e.y);
@@ -203,43 +163,33 @@ export class Renderer {
     }
   }
 
-  /**
-   * Main draw call. Called every animation frame.
-   */
-  draw(gaze: GazeState, now: number, dt: number): void {
+  // ── Main draw ────────────────────────────────────────────────────────────────
+  draw(gaze: GazeState, _now: number, dt: number): void {
     const portrait = this.portrait;
     const ps = this.particleSystem;
     if (!portrait || !ps) return;
 
     const ctx = this.ctx;
-    const cw = this.canvas.width / (window.devicePixelRatio || 1);
-    const ch = this.canvas.height / (window.devicePixelRatio || 1);
+    const cw = this.cssW;
+    const ch = this.cssH;
 
-    // ── Clear ────────────────────────────────────────────────────────────────
-    ctx.fillStyle = '#0a0612';
+    // ── Clear to deep velvet ─────────────────────────────────────────────────
+    ctx.fillStyle = '#080410';
     ctx.fillRect(0, 0, cw, ch);
 
-    // ── Background velvet radial glow centred on the portrait ────────────────
-    const bgGlow = ctx.createRadialGradient(
-      this.gridOffsetX + this.portraitPxW * 0.5,
-      this.gridOffsetY + this.portraitPxH * 0.46,
-      0,
-      this.gridOffsetX + this.portraitPxW * 0.5,
-      this.gridOffsetY + this.portraitPxH * 0.46,
-      Math.max(this.portraitPxW, this.portraitPxH) * 0.82
-    );
-    bgGlow.addColorStop(0, 'rgba(90,28,68,0.38)');
-    bgGlow.addColorStop(0.52, 'rgba(44,10,44,0.22)');
-    bgGlow.addColorStop(1, 'rgba(10,6,18,0)');
+    // ── Soft radial glow centred on the portrait ─────────────────────────────
+    const cx = this.gridOffsetX + this.portraitPxW * 0.5;
+    const cy = this.gridOffsetY + this.portraitPxH * 0.46;
+    const gr = Math.max(this.portraitPxW, this.portraitPxH) * 0.76;
+    const bgGlow = ctx.createRadialGradient(cx, cy, 0, cx, cy, gr);
+    bgGlow.addColorStop(0,    'rgba(100,22,66,0.42)');
+    bgGlow.addColorStop(0.46, 'rgba(50,8,46,0.26)');
+    bgGlow.addColorStop(1,    'rgba(8,4,16,0)');
     ctx.fillStyle = bgGlow;
     ctx.fillRect(0, 0, cw, ch);
 
-    // ── Portrait & particles ─────────────────────────────────────────────────
-    const particles = ps.getVisibleParticles(cw, ch);
-    const { cellPxH: cH } = this;
-
-    // Pre-evaluate eye cells so they can be injected into the particle system
-    if (ps.progress > 0.05) {
+    // ── Eye evaluation ───────────────────────────────────────────────────────
+    if (ps.progress > 0.04) {
       for (const cell of portrait.cells) {
         if (cell.eyeIndex < 0) continue;
         const dyn = evaluateEyeCell(cell, gaze.x, gaze.y, 1.0);
@@ -247,8 +197,9 @@ export class Renderer {
       }
     }
 
-    // Choose font size so characters neatly fill each cell
-    const fontSize = Math.max(5, Math.round(cH * 1.08));
+    // ── Render particles ─────────────────────────────────────────────────────
+    const particles = ps.getVisibleParticles(cw, ch);
+    const fontSize = Math.max(5, Math.round(this.cellPxH * 1.12));
     ctx.font = `${fontSize}px ${this.fontFamily}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -256,49 +207,39 @@ export class Renderer {
     for (const p of particles) {
       if (p.alpha < 0.01) continue;
 
-      const displayX = p.x;
-      const displayY = p.y;
+      // In-flight warm glow
+      const sg = p.settled ? 0 : Math.pow(1 - p.settleFraction, 2.8) * 0.44;
+      ctx.globalAlpha = Math.min(1, p.alpha);
 
-      // Settling progress controls subtle "dissolving into place" opacity
-      const settleGlow = p.settled
-        ? 0
-        : Math.pow(1 - p.settleFraction, 2.6) * 0.42;
-
-      ctx.globalAlpha = Math.min(1, p.alpha) * (1 - settleGlow * 0.1);
-
-      // Extra glow on eye cells — their luminance pulse makes gaze feel alive
+      // Eye cells: subtle warm shadow for depth
       if (p.isEye && p.settled) {
         ctx.save();
-        ctx.globalAlpha *= 0.26;
-        ctx.shadowBlur = 7;
-        ctx.shadowColor = `rgb(${p.r},${p.g >> 1},${p.b >> 1})`;
+        ctx.shadowBlur = 8;
+        ctx.shadowColor = `rgb(${p.r},${(p.g * 0.5) | 0},${(p.b * 0.4) | 0})`;
         ctx.fillStyle = `rgb(${p.r},${p.g},${p.b})`;
-        ctx.fillText(p.char, displayX, displayY);
+        ctx.fillText(p.char, p.x, p.y);
         ctx.restore();
-        ctx.globalAlpha = Math.min(1, p.alpha);
+        continue;
       }
 
-      // In-flight particles glow rose-gold, then cool to their final color
       let fr = p.r, fg = p.g, fb = p.b;
-      if (!p.settled && settleGlow > 0.05) {
-        fr = lerp(p.r, 255, settleGlow * 0.38);
-        fg = lerp(p.g, 170, settleGlow * 0.22);
-        fb = lerp(p.b, 190, settleGlow * 0.22);
+      if (!p.settled && sg > 0.05) {
+        fr = lerp(p.r, 255, sg * 0.42);
+        fg = lerp(p.g, 165, sg * 0.24);
+        fb = lerp(p.b, 185, sg * 0.24);
       }
 
-      ctx.fillStyle = `rgb(${Math.round(fr)},${Math.round(fg)},${Math.round(fb)})`;
-      ctx.fillText(p.char, displayX, displayY);
+      ctx.fillStyle = `rgb(${fr | 0},${fg | 0},${fb | 0})`;
+      ctx.fillText(p.char, p.x, p.y);
     }
 
     ctx.globalAlpha = 1;
 
-    // ── Floating embers ──────────────────────────────────────────────────────
+    // ── Embers (appear once portrait is half-done) ───────────────────────────
     if (!this.reducedMotion) {
-      this.spawnEmbers(dt, now);
+      this.spawnEmbers(dt);
       this.updateEmbers(dt);
     }
-    if (ps.progress > 0.4) {
-      this.drawEmbers();
-    }
+    if (ps.progress > 0.35) this.drawEmbers();
   }
 }
